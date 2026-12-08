@@ -23,13 +23,18 @@ COLORS = ["#e53935", "#43a047", "#1e88e5", "#fdd835"]  # = overlay_bridge.COLORS
 
 
 def pattern_window(x, y, size):
-    """The known pattern: a borderless, always-on-top window with four colored quarters."""
+    """The known pattern: a borderless window with four colored quarters, above everything but the overlay."""
     import tkinter as tk
     root = tk.Tk()
     root.title("e2e pattern")
-    root.overrideredirect(True)
+    if sys.platform.startswith("linux"):
+        # a desktop-type window: undecorated and in the bottom layer, so the window manager keeps the overlay's
+        # selector above it (an override-redirect window would stay on top of it and take the drag)
+        root.attributes("-type", "desktop")
+    else:
+        root.overrideredirect(True)
+        root.attributes("-topmost", True)
     root.geometry(f"{size}x{size}+{x}+{y}")
-    root.attributes("-topmost", True)
     c = tk.Canvas(root, width=size, height=size, highlightthickness=0, bd=0)
     c.pack()
     h = size // 2
