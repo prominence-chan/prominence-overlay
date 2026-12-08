@@ -14,7 +14,7 @@
 
 Needs: pip install pyautogui pillow mss (mss isn't used on macOS: screencapture is). Exit 0 = passed.
 """
-import json, os, subprocess, sys, time
+import json, os, shutil, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -44,6 +44,7 @@ class Run:
     def __init__(self, out, cmd):
         self.out, self.cmd = out, cmd
         self.log = os.path.join(out, "sent.jsonl")
+        self.tmp = tempfile.mkdtemp(prefix="overlay-e2e-")
         self.procs, self.steps, self.n = [], [], 0
         os.makedirs(out, exist_ok=True)
         if os.path.exists(self.log):
@@ -69,7 +70,7 @@ class Run:
         """Full-screen screenshot as a PIL image, in pixels."""
         from PIL import Image
         if sys.platform == "darwin":
-            path = os.path.join(self.out, ".grab.png")
+            path = os.path.join(self.tmp, "grab.png")  # (screencapture won't write a dot-file)
             subprocess.run(["screencapture", "-x", "-C", path], check=True)
             im = Image.open(path)
             im.load()
@@ -243,9 +244,7 @@ class Run:
         with open(os.path.join(self.out, "result.json"), "w") as f:
             json.dump({"passed": all(st["ok"] for st in self.steps) and bool(self.steps), "steps": self.steps,
                        "sent": self.sent()}, f, indent=1)
-        g = os.path.join(self.out, ".grab.png")
-        if os.path.exists(g):
-            os.remove(g)
+        shutil.rmtree(self.tmp, ignore_errors=True)
 
 
 def main(argv):
