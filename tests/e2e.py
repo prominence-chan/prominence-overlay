@@ -173,11 +173,7 @@ class Run:
         opened = self.shot("panel")
         delta = self.changed(im, opened, (0, 0, im.width, im.height))
         self.step("panel opened", delta > 0.003, changed=round(delta, 4))
-        box = self.changed_box(im, opened)
-        # the input row is level with the orb; click its text area so it surely has the keyboard
-        if box and box[0] / k < ox - 120:
-            g.click(box[0] / k + 70, oy)
-            time.sleep(0.5)
+        self.focus_input(ox, oy)
 
         # 3. a question
         q1 = "hello from the e2e test"
@@ -206,11 +202,8 @@ class Run:
         time.sleep(0.3)
         g.mouseUp()
         time.sleep(2.5)
-        attached = self.shot("attached")
-        box = self.changed_box(after, attached)
-        if box and box[0] / k < ox - 120:
-            g.click(box[0] / k + 70, oy)
-            time.sleep(0.5)
+        self.shot("attached")
+        self.focus_input(ox, oy)
         q2 = "what is in this region"
         self.type_line(q2)
         got = self.wait_sent(q2)
@@ -228,10 +221,11 @@ class Run:
                       quarters=got["quarters"])
         return all(st["ok"] for st in self.steps)
 
-    def changed_box(self, a, b):
-        from PIL import ImageChops
-        d = ImageChops.difference(a, b).convert("L").point(lambda v: 255 if v > 24 else 0)
-        return d.getbbox()
+    def focus_input(self, ox, oy):
+        """Click the text field so it surely has the keyboard: the input row is level with the orb, its text starts
+        about 300pt left of the orb's center on every OS, and its chips sit at the right end."""
+        self.gui.click(ox - 250, oy)
+        time.sleep(0.6)
 
     def close(self):
         for p in reversed(self.procs):
