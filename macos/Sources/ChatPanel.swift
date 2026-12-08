@@ -227,7 +227,15 @@ final class ChatController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private var scrollHeight: NSLayoutConstraint!
     private var attachments: [Attachment] = []
     private var workingRow: NSView?
-    private var workingLabel: NSTextField?
+    private lazy var tray: TaskTray = {
+        let t = TaskTray(maxW: bubbleMax)
+        t.onChange = { [weak self] in self?.trayChanged() }
+        t.onStop = { [weak self] item in
+            guard let self, let id = item.serverId else { return }
+            Task { await self.client.cancel(id: id) }
+        }
+        return t
+    }()
     private var inflight = 0
     private var seen = Set<String>()
     private var suppressCollapse = false
@@ -640,18 +648,20 @@ final class ChatController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     /// Also used by the self-test: send exactly like the box does.
     func send(text: String, pngs: [Data], finished: (() -> Void)? = nil) {
         inflight += 1
-        setWorking("")
+        let key = tray.add(title: text.isEmpty ? "screenshot" : text)
         Task { @MainActor in
             do {
-                try await client.ask(text: text, images: pngs, onWorking: { [weak self] w in
+                try await client.ask(text: text, images: pngs, onStarted: { [weak self] id in
+                    self?.tray.started(key, id: id)
+                }, onWorking: { [weak self] w in
                     guard let self, let w else { return }
-                    self.setWorking(w)
+                    self.tray.update(key, line: w)
                 }, onMessage: { [weak self] m in self?.receive(m) })
             } catch {
                 self.note("couldnt reach the bot: \(error.localizedDescription)")
             }
             self.inflight -= 1
-            self.setWorking(self.inflight > 0 ? "" : nil)
+            self.tray.remove(key)
             if self.inflight == 0 {
                 if self.isOpen { self.scheduleCollapse(after: 10) }
             }
@@ -679,7 +689,11 @@ final class ChatController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         if !isOpen { open(key: false) }
     }
 
-    func uitestWorking(_ label: String?) { setWorking(label) }
+    private var uitestKey: Int?
+    func uitestWorking(_ label: String?) {
+        if let k = uitestKey { tray.remove(k); uitestKey = nil }
+        if let label { uitestKey = tray.add(title: "test"); tray.update(uitestKey!, line: label) }
+    }
     /// Freeze the open/close morph at `v` (0 = orb, 1 = panel), for screenshots of the in-between shape.
     func uitestFreeze(_ v: CGFloat) {
         suppressCollapse = true
@@ -687,45 +701,22 @@ final class ChatController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         morph.stop(); openness = v; applyMorph()
     }
 
-    private func setWorking(_ label: String?) {
-        icon.setWorking(label != nil)
-        if label == nil {
+    /// The task tray lives at the bottom of the bubbles while anything runs (one bubble per task, or the
+    /// "N workflows running" header once there are several).
+    private func trayChanged() {
+        icon.setWorking(!tray.isEmpty)
+        if tray.isEmpty {
             workingRow?.removeFromSuperview()
             workingRow = nil
-            workingLabel = nil
-            if isOpen { reposition() }
-            return
-        }
-        let text = (label?.isEmpty ?? true) ? "" : label!
-        if let l = workingLabel, workingRow != nil {
-            l.stringValue = text
-            l.isHidden = text.isEmpty
-        } else {
-            let dots = TypingDots()
-            let bubble = FillView(fill: Theme.botBubble, radius: Theme.bubbleRadius)
-            bubble.addSubview(dots)
-            dots.pin(to: bubble, NSEdgeInsets(top: 10, left: 12, bottom: 10, right: 12))
-            let lbl = NSTextField(labelWithString: text)
-            lbl.font = .systemFont(ofSize: 12)
-            lbl.textColor = Theme.secondary
-            lbl.lineBreakMode = .byTruncatingTail
-            lbl.isHidden = text.isEmpty
-            lbl.setContentCompressionResistancePriority(.init(10), for: .horizontal)
-            let spacer = NSView()
-            spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-            let row = NSStackView(views: [bubble, lbl, spacer])
-            row.orientation = .horizontal
-            row.alignment = .centerY
-            row.spacing = 8
-            workingRow = row
-            workingLabel = lbl
-            bubbles.addArrangedSubview(row)
-            row.widthAnchor.constraint(equalTo: bubbles.widthAnchor).isActive = true
-            fadeIn(row)
-        }
-        if let row = workingRow, bubbles.arrangedSubviews.last !== row {  // keep it at the bottom
-            bubbles.removeArrangedSubview(row)
-            bubbles.addArrangedSubview(row)
+        } else if workingRow == nil {
+            workingRow = tray
+            bubbles.addArrangedSubview(tray)
+            tray.widthAnchor.constraint(equalTo: bubbles.widthAnchor).isActive = true
+            fadeIn(tray)
+        } else if bubbles.arrangedSubviews.last !== tray {  // keep it at the bottom
+            bubbles.removeArrangedSubview(tray)
+            bubbles.addArrangedSubview(tray)
+            tray.widthAnchor.constraint(equalTo: bubbles.widthAnchor).isActive = true
         }
         if isOpen { reposition() }
     }

@@ -58,6 +58,17 @@ final class BotClient {
         return m
     }
 
+    /// The stop button on one task: the bot drops it if it's still queued, or stops it if it's running.
+    func cancel(id: String) async {
+        guard let body = try? JSONSerialization.data(withJSONObject: ["id": id]) else { return }
+        if (try? await request("/cancel", method: "POST", body: body, timeout: 10)) == nil {
+            // an older bot without /cancel: /stop stops whatever is running
+            if let b = try? JSONSerialization.data(withJSONObject: ["text": "/stop", "images": []]) {
+                _ = try? await request("/send", method: "POST", body: b, timeout: 10)
+            }
+        }
+    }
+
     func ping() async -> Bool {
         (try? await request("/ping", timeout: 3)) != nil
     }
@@ -70,7 +81,8 @@ final class BotClient {
     /// Send a question and follow it until the bot's turn is over. `onMessage` gets each bot message once, in order;
     /// `onWorking` gets the current activity ("" = thinking) and nil when done. Callbacks run on the main queue.
     /// `discord`: the setup switch unless given (the self-test's `--discord on|off`).
-    func ask(text: String, images: [Data], discord: Bool? = nil, onWorking: @escaping (String?) -> Void,
+    func ask(text: String, images: [Data], discord: Bool? = nil, onStarted: @escaping (String) -> Void = { _ in },
+             onWorking: @escaping (String?) -> Void,
              onMessage: @escaping (BotMessage) -> Void) async throws {
         let payload: [String: Any] = ["text": text, "images": images.map { $0.base64EncodedString() },
                                       "discord": discord ?? Config.discord]
@@ -81,6 +93,7 @@ final class BotClient {
             return
         }
         guard let id = sent.id, var after = sent.after else { throw BotError(message: "bad reply from the bot") }
+        await MainActor.run { onStarted(id) }
         await MainActor.run { onWorking("") }
         var seen = Set<String>(), failures = 0, finalPass = false
         while true {
