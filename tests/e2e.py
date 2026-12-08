@@ -270,19 +270,27 @@ class Run:
         return all(st["ok"] for st in self.steps)
 
     def reopen_if_collapsed(self, closed, area, ox, oy, when):
-        """The panel can lose the keyboard and fold back into the orb (on CI a system prompt that pops up, like
-        macOS's local network one, can take it), right after it opened or after the region selector closes. Any
-        attachment stays, so a click on the orb brings it all back."""
+        """The panel can lose the keyboard and fold back into the orb (on CI a system prompt can take it), right after
+        it opened or after the region selector closes. Any attachment stays, so a click on the orb brings it all
+        back."""
         delta = self.changed(closed, self.grab(), area)
         if delta < 0.003:
             self.step(f"panel collapsed {when}, reopening", True, changed=round(delta, 4))
-            self.gui.click(ox, oy)
+            self.point_and_click(ox, oy)
             time.sleep(2.5)
+
+    def point_and_click(self, x, y):
+        """Glide there, wait, then click. The macOS panels let clicks through their transparent padding and only
+        start taking the mouse once they've seen the pointer move over their glass; an instant jump-and-click can
+        get there first and land on whatever is underneath."""
+        self.gui.moveTo(x, y, duration=0.3)
+        time.sleep(0.4)
+        self.gui.click()
 
     def focus_input(self, ox, oy):
         """Click the text field so it surely has the keyboard: the input row is level with the orb, its text starts
         about 300pt left of the orb's center on every OS, and its chips sit at the right end."""
-        self.gui.click(ox - 250, oy)
+        self.point_and_click(ox - 250, oy)
         time.sleep(0.6)
 
     def close(self):
