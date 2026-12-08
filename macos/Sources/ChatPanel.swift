@@ -2,6 +2,8 @@ import AppKit
 
 private final class FlippedView: NSView { override var isFlipped: Bool { true } }
 
+private extension CGFloat { var nonZero: CGFloat? { self > 0 ? self : nil } }
+
 /// A view filled with a (dynamic) color and continuous rounded corners; recolors itself on appearance changes.
 private final class FillView: NSView {
     var fill: NSColor { didSet { needsDisplay = true } }
@@ -203,6 +205,40 @@ private final class InputField: NSTextField {
     }
 }
 
+/// Corner handle on the panel's outer top corner: drag it to make the chat wider/narrower and taller/shorter.
+private final class ResizeGrip: NSView {
+    var onDrag: ((CGFloat, CGFloat) -> Void)?   // screen-space delta since the last event
+    var onEnd: (() -> Void)?
+    var leftSide = true { didSet { needsDisplay = true } }
+    private var last: NSPoint?
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func mouseDown(with e: NSEvent) { last = NSEvent.mouseLocation }
+    override func mouseDragged(with e: NSEvent) {
+        let p = NSEvent.mouseLocation
+        if let l = last { onDrag?(p.x - l.x, p.y - l.y) }
+        last = p
+    }
+    override func mouseUp(with e: NSEvent) { last = nil; onEnd?() }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .crosshair) }
+    override func draw(_ dirtyRect: NSRect) {
+        // two short diagonal strokes in the corner, like a window's resize grip
+        let path = NSBezierPath()
+        let w = bounds.width, h = bounds.height
+        for k in [CGFloat(5), 9] {
+            if leftSide {
+                path.move(to: NSPoint(x: 5, y: h - 5 - k)); path.line(to: NSPoint(x: 5 + k, y: h - 5))
+            } else {
+                path.move(to: NSPoint(x: w - 5 - k, y: h - 5)); path.line(to: NSPoint(x: w - 5, y: h - 5 - k))
+            }
+        }
+        path.lineWidth = 1.2
+        path.lineCapStyle = .round
+        Theme.secondary.withAlphaComponent(0.55).setStroke()
+        path.stroke()
+    }
+}
+
 /// The compact chat panel that springs out of the icon: bubbles above, then one input row with any captured
 /// images inline, the text, the region chip, the tools chip and send. Enter sends, Esc or a click elsewhere collapses.
 final class ChatController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
@@ -243,8 +279,17 @@ final class ChatController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private var clickMonitor: Any?
     private var generation = 0
     private var shown = false
-    private let bubbleMax: CGFloat = 270
-    private let maxScroll: CGFloat = 360
+    /// The panel's size is the owner's to choose (drag the corner grip); remembered across launches.
+    private var chatWidth = CGFloat(UserDefaults.standard.double(forKey: "chatWidth")).nonZero ?? Config.chatWidth
+    /// nil until the owner drags the height: then the bubble area is exactly this tall instead of fitting its content
+    private var userScroll: CGFloat? = CGFloat(UserDefaults.standard.double(forKey: "chatScrollHeight")).nonZero
+    private var stackWidth: NSLayoutConstraint!
+    private let grip = ResizeGrip()
+    private var bubbleMax: CGFloat { max(230, chatWidth - 70) }
+    private var maxScroll: CGFloat { userScroll ?? 360 }
+    /// false once the owner scrolls up to read; new content then leaves the scroll position alone
+    private var pinnedToBottom = true
+    private var repositioning = false
     private let morph = SpringDriver()
     /// openness of the morph: 0 = the icon's orb, 1 = the full panel
     private var openness: CGFloat = 0
@@ -255,7 +300,7 @@ final class ChatController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     init(client: BotClient, icon: IconController) {
         self.client = client
         self.icon = icon
-        panel = FloatingPanel(rect: NSRect(x: 0, y: 0, width: Config.chatWidth, height: Theme.orb))
+        panel = FloatingPanel(rect: NSRect(x: 0, y: 0, width: 340, height: Theme.orb))
         panel.allowKey = true
         panel.hasShadow = false  // the glass draws the shared shadow itself
         super.init()
@@ -279,11 +324,21 @@ final class ChatController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         stack.spacing = 0
         glass.content.addSubview(stack)
         stack.translatesAutoresizingMaskIntoConstraints = false
+        stackWidth = stack.widthAnchor.constraint(equalToConstant: chatWidth)
         NSLayoutConstraint.activate([
             stack.topAnchor.constraint(equalTo: glass.content.topAnchor),
             stack.leadingAnchor.constraint(equalTo: glass.content.leadingAnchor),
-            stack.widthAnchor.constraint(equalToConstant: Config.chatWidth),
+            stackWidth,
         ])
+        grip.frame = NSRect(x: 0, y: 0, width: 24, height: 24)
+        grip.toolTip = "Drag to resize"
+        grip.onDrag = { [weak self] dx, dy in self?.resize(dx: dx, dy: dy) }
+        grip.onEnd = { [weak self] in
+            guard let self else { return }
+            UserDefaults.standard.set(Double(self.chatWidth), forKey: "chatWidth")
+            if let h = self.userScroll { UserDefaults.standard.set(Double(h), forKey: "chatScrollHeight") }
+        }
+        glass.content.addSubview(grip)
 
         // bubbles
         scroll.drawsBackground = false
@@ -292,6 +347,9 @@ final class ChatController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         scroll.scrollerStyle = .overlay
         scroll.borderType = .noBorder
         scroll.verticalScrollElasticity = .allowed
+        scroll.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scroll.contentView,
+                                               queue: .main) { [weak self] _ in self?.notePinned() }
         scrollHost.wantsLayer = true
         scrollHost.addSubview(scroll)
         scroll.pin(to: scrollHost)
@@ -367,16 +425,38 @@ final class ChatController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         field.placeholderAttributedString = placeholder(attachments.isEmpty ? "Ask prominence-chan" : "Ask about this…")
     }
 
-    func reposition() {
+    /// Whether the owner is looking at the bottom of the chat (within a few points); updated as they scroll.
+    private func notePinned() {
+        if repositioning { return }
+        let clip = scroll.contentView.bounds
+        pinnedToBottom = doc.frame.height - clip.maxY < 30
+    }
+
+    private func resize(dx: CGFloat, dy: CGFloat) {
+        let leftSide = icon.orbFrame.midX > glassFrame.midX   // panel sits left of the orb: its left edge is the free one
+        let vf = (NSScreen.screens.first { $0.frame.intersects(icon.panel.frame) } ?? NSScreen.main!).visibleFrame
+        chatWidth = min(max(chatWidth + (leftSide ? -dx : dx), 280), min(900, vf.width - Theme.orb - 40))
+        stackWidth.constant = chatWidth
+        let current = scrollHost.isHidden ? 0 : scrollHeight.constant
+        userScroll = min(max(current + dy, 80), vf.height - Theme.orb - 60)
+        reposition(scroll: false)
+    }
+
+    /// Lay the panel out again. The newest message is scrolled into view only when the owner was already at the
+    /// bottom (or `force`), so reading back up the chat isn't yanked down while the bot works.
+    func reposition(scroll: Bool = true, force: Bool = false) {
+        repositioning = true
+        defer { repositioning = false }
         let hasBubbles = !bubbles.arrangedSubviews.isEmpty
         scrollHost.isHidden = !hasBubbles
         separator.isHidden = !hasBubbles
+        let keepY = self.scroll.contentView.bounds.origin.y
         doc.layoutSubtreeIfNeeded()
         let docH = bubbles.fittingSize.height + 20
-        scrollHeight.constant = hasBubbles ? min(docH, maxScroll) : 0
+        scrollHeight.constant = hasBubbles ? (userScroll ?? min(docH, maxScroll)) : 0
         stack.layoutSubtreeIfNeeded()
         let h = stack.fittingSize.height
-        let w = Config.chatWidth
+        let w = chatWidth
         let orb = icon.orbFrame
         let screen = NSScreen.screens.first { $0.frame.intersects(icon.panel.frame) } ?? NSScreen.main!
         let vf = screen.visibleFrame.intersects(orb) ? screen.visibleFrame : screen.frame
@@ -392,8 +472,21 @@ final class ChatController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         root.layoutSubtreeIfNeeded()
         glass.contentFrame = local(glassFrame)
         applyMorph()
-        updateFade(overflowing: hasBubbles && docH > maxScroll)
-        scrollToBottom()
+        updateFade(overflowing: hasBubbles && docH > scrollHeight.constant)
+        let leftSide = icon.orbFrame.midX > glassFrame.midX
+        grip.leftSide = leftSide
+        grip.frame.origin = NSPoint(x: leftSide ? 0 : glassFrame.width - grip.frame.width,
+                                    y: glassFrame.height - grip.frame.height)
+        grip.isHidden = !hasBubbles
+        if force || (scroll && pinnedToBottom) {
+            scrollToBottom()
+            pinnedToBottom = true
+        } else {
+            // stay where the owner was reading
+            let maxY = max(0, doc.frame.height - self.scroll.contentView.bounds.height)
+            self.scroll.contentView.scroll(to: NSPoint(x: 0, y: min(keepY, maxY)))
+            self.scroll.reflectScrolledClipView(self.scroll.contentView)
+        }
     }
 
     private func local(_ r: NSRect) -> CGRect { r.offsetBy(dx: -panel.frame.minX, dy: -panel.frame.minY) }
@@ -640,6 +733,7 @@ final class ChatController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         refreshAttachments()
         field.stringValue = ""
         refreshInputState()
+        pinnedToBottom = true  // sending a message always shows the bottom
         addBubble(text: text, localImages: imgs.map(\.image), fromUser: true)
         if text.isEmpty { text = "" }
         send(text: text, pngs: imgs.map(\.png))
@@ -796,7 +890,7 @@ final class ChatController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         let icon = NSImageView(image: Theme.symbol("exclamationmark.circle", size: 11, weight: .medium)!)
         icon.contentTintColor = Theme.secondary
         icon.setContentHuggingPriority(.required, for: .horizontal)
-        let l = label(Markdown.render(s, color: Theme.secondary, size: 12, onAccent: false), maxW: Config.chatWidth - 48)
+        let l = label(Markdown.render(s, color: Theme.secondary, size: 12, onAccent: false), maxW: chatWidth - 48)
         let row = NSStackView(views: [icon, l])
         row.orientation = .horizontal
         row.alignment = .top
