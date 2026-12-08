@@ -209,6 +209,7 @@ class Run:
         g.mouseUp()
         time.sleep(2.5)
         self.shot("attached")
+        self.reopen_if_collapsed(im, area, ox, oy)
         self.focus_input(ox, oy)
         q2 = "what is in this region"
         self.type_line(q2)
@@ -226,6 +227,15 @@ class Run:
             self.step("image shows the pattern", got["quarters"] == [["red", "green", "blue", "yellow"]],
                       quarters=got["quarters"])
         return all(st["ok"] for st in self.steps)
+
+    def reopen_if_collapsed(self, closed, area, ox, oy):
+        """The panel can lose the keyboard and fold back into the orb after the region selector closes (on CI, a
+        system prompt on screen can take it). The attachment stays, so a click on the orb brings it all back."""
+        delta = self.changed(closed, self.grab(), area)
+        if delta < 0.003:
+            self.step("panel collapsed after the selector, reopening", True, changed=round(delta, 4))
+            self.gui.click(ox, oy)
+            time.sleep(2.5)
 
     def focus_input(self, ox, oy):
         """Click the text field so it surely has the keyboard: the input row is level with the orb, its text starts
