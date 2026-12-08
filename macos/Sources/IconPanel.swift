@@ -35,9 +35,12 @@ final class IconController {
         return NSPoint(x: d.double(forKey: "iconX") - shift, y: d.double(forKey: "iconY") - shift)
     }
 
+    /// Until it's dragged somewhere: the top-right corner of the main screen, just under the menu bar.
     static func defaultOrigin() -> NSPoint {
         let f = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        return NSPoint(x: f.maxX - Config.iconSize - 16 - AvatarView.pad, y: f.minY + f.height * 0.35)
+        let inset: CGFloat = 16
+        return NSPoint(x: f.maxX - Config.iconSize - inset - AvatarView.pad,
+                       y: f.maxY - Config.iconSize - inset - AvatarView.pad)
     }
 
     func savePosition() {

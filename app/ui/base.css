@@ -215,3 +215,28 @@ svg { display: block; flex: none; overflow: visible; }
   transition: left .2s var(--ease), background-color .2s, width .12s, height .12s; }
 .switch.on { background: var(--accent); box-shadow: none; }
 .switch.on i { left: calc(100% - var(--sw-knob) - var(--sw-pad)); background: var(--sw-knob-on); }
+
+/* ------------------------------------------------------------------ intro callout (Intro.swift)
+   one time, after the first setup: a bubble beside the orb, centered on its height, with a tail toward it (on macOS
+   the orb's glass stretched into a capsule; here the OS's own callout: a TeachingTip on Windows, a popover with its
+   arrow on GNOME). The tail is a rotated square in the bubble's fill with the outline on its two outer sides, drawn
+   over the bubble's edge so the outline runs around both as one shape; the shadow is a drop-shadow of the whole. */
+.view-intro body { padding: var(--intro-margin); }
+.intro { position: relative; display: inline-flex; filter: var(--intro-shadow); cursor: pointer;
+  animation: intro-in .45s var(--ease); transition: opacity .35s var(--ease); --tail: 12px; }
+.intro.out { opacity: 0; pointer-events: none; }
+@keyframes intro-in { from { opacity: 0; transform: translateX(var(--intro-drift, -6px)); } }
+.intro[data-side="right"] { --intro-drift: 6px; }
+.i-body { min-height: 48px; padding: 7px var(--intro-px); border-radius: var(--r-intro); background: var(--intro-bg);
+  box-shadow: 0 0 0 1px var(--intro-line); display: flex; flex-direction: column; justify-content: center; white-space: nowrap; }
+.i-title { font-size: var(--fs-row); font-weight: 600; line-height: 1.3; color: var(--text); }
+.i-detail { font-size: var(--fs-detail); line-height: 1.3; color: var(--text-2); }
+.i-tail { position: absolute; top: 50%; width: var(--tail); height: var(--tail); background: var(--intro-bg);
+  border: 1px solid var(--intro-line); border-left-color: transparent; border-bottom-color: transparent;
+  border-top-right-radius: var(--r-intro-tip); background-clip: padding-box; }
+/* bubble left of the orb: tail out of its right edge, and the other way round */
+/* (the padding makes room for the tail, so the element's box, which sizes the window, includes it) */
+.intro[data-side="left"] { padding-right: calc(var(--tail) * .7071); }
+.intro[data-side="left"] .i-tail { right: calc(var(--tail) * .7071); transform: translate(50%, -50%) rotate(45deg); }
+.intro[data-side="right"] { padding-left: calc(var(--tail) * .7071); }
+.intro[data-side="right"] .i-tail { left: calc(var(--tail) * .7071); transform: translate(-50%, -50%) rotate(-135deg); }

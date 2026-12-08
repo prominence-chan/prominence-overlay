@@ -5,7 +5,8 @@
   const O = window.Overlay, Q = O.Q, html = document.documentElement;
   const state = Q.get("scene");
   const dark = O.env.scheme === "dark";
-  html.classList.add("scene", "view-" + (state.startsWith("setup") ? "setup" : state.startsWith("selector") ? "selector" : "panel"));
+  html.classList.add("scene", "view-" + (state.startsWith("setup") ? "setup" : state.startsWith("selector") ? "selector" :
+    state.startsWith("intro") ? "intro" : "panel"));
   html.classList.remove("view-panel");
 
   const css = document.createElement("link");
@@ -30,6 +31,26 @@
 
   const panelStates = ["expanded", "thumb", "reply", "working-reply", "note"];
   if (["hover", "working", "unread"].includes(state)) orb.classList.add(state);
+  if (state.startsWith("intro")) {
+    // like --uitest intro / intro-left: the callout beside the orb (intro-left: orb on the left half, bubble flips right)
+    const left = state === "intro";
+    if (!left) { orbHost.style.left = "48px"; orbHost.style.top = "260px"; }
+    const host = document.createElement("div");
+    host.className = "intro-host";
+    document.body.appendChild(host);
+    const el = O.introView(host);
+    el.dataset.side = left ? "left" : "right";
+    el.style.animation = "none";
+    document.fonts.ready.then(() => requestAnimationFrame(() => {
+      const o = orbHost.getBoundingClientRect();
+      const cx = o.left + o.width / 2, cy = o.top + o.height / 2, r = 24, gap = 6;
+      const w = el.offsetWidth, h = el.offsetHeight;
+      el.style.left = Math.round(left ? cx - r - gap - w : cx + r + gap) + "px";
+      el.style.top = Math.round(cy - h / 2) + "px";
+      html.classList.add("booted");
+    }));
+    return;
+  }
   if (panelStates.includes(state)) {
     const host = document.createElement("div");
     host.className = "panel-host";

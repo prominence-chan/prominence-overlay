@@ -19,6 +19,12 @@ enum Config {
         return u
     }()
     static var avatarFile: URL { supportDir.appendingPathComponent("avatar.png") }
+    /// The setup panel's Discord switch (off by default): on, questions are mirrored into the DM and the bot answers
+    /// there too; off, the exchange stays in the overlay. Sent with every /send.
+    static var discord: Bool {
+        get { UserDefaults.standard.bool(forKey: "discord") }
+        set { UserDefaults.standard.set(newValue, forKey: "discord") }
+    }
     static let iconSize: CGFloat = 48  // = Theme.orb
     static let chatWidth: CGFloat = 340
 }

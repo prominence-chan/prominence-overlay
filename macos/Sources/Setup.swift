@@ -79,9 +79,11 @@ final class SetupController: NSObject {
     private var timer: Timer?
     private var screenRow: SetupRow!
     private var loginRow: SetupRow!
+    private var discordRow: SetupRow!
     private let screenButton = PillButton(title: "Grant", prominent: true)
     private let relaunchButton = PillButton(title: "Relaunch", prominent: false)
     private let loginSwitch = NSSwitch()
+    private let discordSwitch = NSSwitch()
     private let holder = NSView()
     private weak var glass: GlassView?
     private var avatar: CALayer?
@@ -90,6 +92,8 @@ final class SetupController: NSObject {
     static var needed: Bool { !UserDefaults.standard.bool(forKey: "setupDone") || !Permissions.allGranted }
 
     var isOpen: Bool { panel?.isVisible == true }
+    /// Called after Done closes the panel (the app shows the one-time intro bubble from it).
+    var onDone: () -> Void = {}
     var window: NSWindow? { panel }
 
     func show() {
@@ -122,7 +126,10 @@ final class SetupController: NSObject {
         timer?.invalidate(); timer = nil
         UserDefaults.standard.set(true, forKey: "setupDone")
         guard let panel else { return }
-        NSAnimationContext.runAnimationGroup({ $0.duration = 0.15; panel.animator().alphaValue = 0 }) { panel.orderOut(nil) }
+        NSAnimationContext.runAnimationGroup({ $0.duration = 0.15; panel.animator().alphaValue = 0 }) { [weak self] in
+            panel.orderOut(nil)
+            self?.onDone()
+        }
     }
 
     private var loginOn = false
@@ -140,7 +147,14 @@ final class SetupController: NSObject {
         if login { loginOn = LoginItem.isEnabled }
         loginSwitch.state = loginOn ? .on : .off
         loginRow.set(done: loginOn)
+        discordSwitch.state = Config.discord ? .on : .off
+        discordRow.set(done: Config.discord, detail: Config.discord ? "chats also show in your dm" : "chats stay here")
         fit()
+    }
+
+    @objc private func toggleDiscord() {
+        Config.discord = discordSwitch.state == .on
+        refresh(login: false)
     }
 
     @objc private func toggleLogin() {
@@ -220,6 +234,11 @@ final class SetupController: NSObject {
         loginSwitch.action = #selector(toggleLogin)
         loginRow = SetupRow(symbol: "power", title: "Start at login", detail: "opens when you log in", controls: [loginSwitch])
 
+        discordSwitch.controlSize = .small
+        discordSwitch.target = self
+        discordSwitch.action = #selector(toggleDiscord)
+        discordRow = SetupRow(symbol: "bubble.left.and.bubble.right", title: "Discord", controls: [discordSwitch])
+
         let keysRow = SetupRow(symbol: "command", title: "Shortcuts", detail: "⌃⌥Space ask · ⌃⌥R region")
         keysRow.set(done: true)
 
@@ -234,13 +253,14 @@ final class SetupController: NSObject {
             done.bottomAnchor.constraint(equalTo: footer.bottomAnchor),
         ])
 
-        let seps = (0..<4).map { _ in SetupSeparator() }
-        for v in [header, seps[0], screenRow!, seps[1], loginRow!, seps[2], keysRow, seps[3], footer] as [NSView] {
+        let seps = (0..<5).map { _ in SetupSeparator() }
+        for v in [header, seps[0], screenRow!, seps[1], loginRow!, seps[2], discordRow!, seps[3], keysRow, seps[4],
+                  footer] as [NSView] {
             rows.addArrangedSubview(v)
             v.widthAnchor.constraint(equalTo: rows.widthAnchor).isActive = true
         }
         rows.setCustomSpacing(14, after: header)
-        rows.setCustomSpacing(14, after: seps[3])
+        rows.setCustomSpacing(14, after: seps[4])
 
         // the content sizes itself (width fixed, height from the rows); the glass and the window follow it
         rows.translatesAutoresizingMaskIntoConstraints = false

@@ -101,6 +101,7 @@ rm -f "${BINS[@]}"
 cp Info.plist "$OUT/Contents/Info.plist"
 if [ -n "${VERSION:-}" ]; then
   /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION#v}" "$OUT/Contents/Info.plist"
+  /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${VERSION#v}" "$OUT/Contents/Info.plist"
 fi
 cp com.prominence.overlay.plist.in "$OUT/Contents/Resources/"   # the app rewrites the LaunchAgent from it
 

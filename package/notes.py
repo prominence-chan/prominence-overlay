@@ -1,12 +1,25 @@
 """Release notes: which file is which. Usage: notes.py <version> <prominence-chan commit> > notes.md"""
-import sys
+import os, re, sys
 
 V = sys.argv[1].lstrip("v")
 BOT = sys.argv[2] if len(sys.argv) > 2 else "main"
+
+
+def changes(version):
+    """This version's section of CHANGELOG.md (without its heading), or ""."""
+    try:
+        text = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "CHANGELOG.md")).read()
+    except OSError:
+        return ""
+    m = re.search(rf"^## {re.escape(version)}\s*\n(.*?)(?=^## |\Z)", text, re.S | re.M)
+    return m.group(1).strip() if m else ""
+
+
+NEW = changes(V)
 print(f"""prominence overlay {V}: a floating avatar + chat box above every app that talks to your own prominence-chan's
 owner conversation, region screenshots included. **The overlay needs [prominence-chan](https://github.com/prominence-chan/prominence-chan)**:
 it is a window onto the bot running on the same computer, so the default downloads bring both.
-
+{"" if not NEW else chr(10) + "### What's new" + chr(10) + chr(10) + NEW + chr(10)}
 ### Overlay + prominence-chan (start here)
 
 | OS | file | install |

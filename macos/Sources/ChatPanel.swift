@@ -430,6 +430,7 @@ final class ChatController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     }
 
     func open(key: Bool) {
+        IntroCallout.shared.dismiss()   // the first-run "i live here" bubble, if it's still up
         collapseTimer?.invalidate()
         icon.setUnread(false)
         generation += 1

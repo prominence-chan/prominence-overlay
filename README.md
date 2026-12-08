@@ -2,8 +2,8 @@
 
 [prominence-chan](https://github.com/prominence-chan/prominence-chan) as a small round avatar floating above every
 app on your computer. Click it (or Ctrl+Option+Space on macOS, Ctrl+Alt+Space elsewhere) for a chat box beside it
-that talks to the same owner conversation as the Discord DM: same session, same tools, replies show up in both
-places. `/region` (or the region chip) attaches a screenshot of a rectangle you drag; `/screen`, `/clip` and `/app`
+that talks to the same owner conversation as the Discord DM: same session, same tools. By default the chat stays in
+the overlay; flip the Discord switch in its setup panel to also mirror it into your DM. `/region` (or the region chip) attaches a screenshot of a rectangle you drag; `/screen`, `/clip` and `/app`
 attach the whole screen, the clipboard image, or the front app and its window title.
 
 ![the chat box on macOS, Windows 11 and GNOME, light and dark](app/docs/screenshots/compare-reply.png)
@@ -57,8 +57,20 @@ panel walks through it.
   `Host`, so a web page can't talk to it.
 
 A question from the overlay goes in exactly like a DM from the owner (queued, steered into the running task, or
-handed to a parallel agent; or the answer to a waiting `dm.py ask`). It is mirrored into the DM with its images
-(`-# <owner_name> via overlay`), and the overlay shows the bot's DM messages that follow it.
+handed to a parallel agent; or the answer to a waiting `dm.py ask`). What happens to the answer depends on the
+**Discord switch** in the overlay's setup panel (right-click the avatar → Setup…), sent with every question:
+
+- **off** (the default): nothing is posted to Discord. The bot's reply, and whatever it sends with
+  `dm.py say/ask/file` (images and files too), go to the overlay only, which gets media through the bridge's
+  token-protected `GET /media?k=`. The exchange is still part of the owner conversation, so later turns in Discord
+  remember it.
+- **on**: the question is mirrored into the DM with its images (`-# <owner_name> via overlay`), and the overlay shows
+  the bot's DM messages that follow it.
+
+A bot from before the switch ignores it and always answers in the DM.
+
+On first run the avatar sits in the top-right corner of the main screen, and after setup a one-time "hey! i live
+here" callout points at it. Drag it anywhere; it remembers.
 
 The bot itself runs on macOS or Linux. On Windows, run it in WSL2: the bridge notices WSL and also writes the
 endpoint file to the Windows `%APPDATA%`, and WSL2 forwards localhost, so the Windows overlay finds it. Or run the bot
@@ -79,6 +91,7 @@ prints) in the Windows/Linux overlay's chat box. `overlay_pair.py list` / `revok
 - `python3 overlay_bridge.py mock [--log sent.jsonl]` in a prominence-chan checkout serves the real endpoint with a
   stand-in backend (no Discord, no bot) that answers with what it got, including the colors in each quarter of any
   image.
+- What changed between versions: [CHANGELOG.md](CHANGELOG.md).
 - `tests/e2e.py --bot <prominence-chan checkout>` drives an installed overlay end to end with real mouse and keyboard
   input: opens the chat, asks, captures a region over a known color pattern, checks the bridge got the text and the
   right image and that the reply came back, and saves a screenshot after each step.

@@ -31,6 +31,7 @@ html.dark .doc { --doc-bg: #212121; --doc-ink: #d9d9d9; }
 .panel-host .card { position: absolute; left: 64px; top: 0; }
 .setup-host .setup { position: absolute; left: 96px; top: 60px; }
 .selector-host { position: absolute; inset: 0; }
+.intro-host .intro { position: absolute; }
 html.scene .shot { display: none; }
 html.scene.view-selector body { background: transparent; }
 html.scene .sel-hint { top: 24px; }

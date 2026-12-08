@@ -163,6 +163,43 @@ impl Endpoint {
         self.get("/ping", 6)?.into_json().map_err(|e| e.to_string())
     }
 
+    /// A file an overlay-only turn (Discord off) sent: the bot serves those at /media?k=<key> behind the token, since
+    /// they have no Discord CDN url.
+    pub fn fetch(&self, path: &str) -> Result<Vec<u8>, String> {
+        let mut buf = Vec::new();
+        self.get(path, 120)?.into_reader().take(256 << 20).read_to_end(&mut buf).map_err(|e| e.to_string())?;
+        Ok(buf)
+    }
+
+    /// The /media path and the file name behind one of this endpoint's media links (see `resolve`), if it is one.
+    pub fn media_path(&self, url: &str) -> Option<(String, String)> {
+        let rest = url.strip_prefix(&self.url("")).filter(|p| p.starts_with("/media?"))?;
+        let (path, name) = rest.split_once('#').unwrap_or((rest, "file"));
+        Some((path.to_string(), pct_decode(name)))
+    }
+
+    /// Point a message's /media links somewhere the panel can use: images become data: URLs (fetched now, with the
+    /// token), files become full links to this endpoint that `open_url` downloads with the token and opens.
+    fn resolve(&self, mut m: BotMessage) -> BotMessage {
+        for u in m.images.iter_mut() {
+            if !u.starts_with('/') {
+                continue;
+            }
+            if let Ok(data) = self.fetch(u) {
+                let lower = u.to_ascii_lowercase();
+                let mime = if lower.ends_with(".png") { "image/png" } else if lower.ends_with(".gif") { "image/gif" }
+                    else if lower.ends_with(".webp") { "image/webp" } else { "image/jpeg" };
+                *u = format!("data:{mime};base64,{}", B64.encode(&data));
+            }
+        }
+        for f in m.files.iter_mut() {
+            if f.url.starts_with('/') {
+                f.url = format!("{}#{}", self.url(&f.url), pct_encode(&f.name));
+            }
+        }
+        m
+    }
+
     pub fn avatar(&self) -> Result<Vec<u8>, String> {
         let mut buf = Vec::new();
         self.get("/avatar", 20)?.into_reader().take(4 << 20).read_to_end(&mut buf).map_err(|e| e.to_string())?;
@@ -171,10 +208,12 @@ impl Endpoint {
 
     /// Send a question and follow it until the bot's turn is over, like the macOS app's BotClient.ask. `on_message`
     /// gets each bot message once, in order; `on_working` the current activity ("" = thinking), None when done.
+    /// `discord`: the setup panel's switch (off = the bot answers only here and posts nothing in the DM).
     pub fn ask(
         &self,
         text: &str,
         pngs: &[Vec<u8>],
+        discord: bool,
         on_working: &dyn Fn(Option<String>),
         on_message: &dyn Fn(BotMessage),
     ) -> Result<(), String> {
@@ -182,7 +221,7 @@ impl Endpoint {
         let sent: SendResp = agent(90)
             .post(&self.url("/send"))
             .set("Authorization", &format!("Bearer {}", self.token))
-            .send_json(serde_json::json!({"text": text, "images": images}))
+            .send_json(serde_json::json!({"text": text, "images": images, "discord": discord}))
             .map_err(err_text)?
             .into_json()
             .map_err(|e| e.to_string())?;
@@ -224,11 +263,12 @@ impl Endpoint {
                         after = m.id.clone();
                     }
                 }
-                on_message(m);
+                on_message(self.resolve(m));
             }
             if st.unknown == Some(true) {
                 on_working(None);
-                return Err("the bot restarted and lost track of that one, check the dm".into());
+                let tail = if discord { ", check the dm" } else { "" };
+                return Err(format!("the bot restarted and lost track of that one{tail}"));
             }
             if st.done {
                 if final_pass {
@@ -244,9 +284,40 @@ impl Endpoint {
     }
 }
 
+/// Just enough escaping to keep a file name inside a markdown link's url (no spaces or parens) and get it back.
+fn pct_encode(s: &str) -> String {
+    s.bytes()
+        .map(|b| if b.is_ascii_alphanumeric() || b"._-".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
+        .collect()
+}
+
+fn pct_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let (mut out, mut i) = (Vec::new(), 0);
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::parse_pair;
+    use super::{parse_pair, pct_decode, pct_encode};
+    #[test]
+    fn media_names() {
+        for n in ["report (final).pdf", "a b%c.txt", "résumé.txt", "x"] {
+            assert_eq!(pct_decode(&pct_encode(n)), n);
+        }
+        assert!(!pct_encode("a b(c).txt").contains([' ', '(', ')']));
+    }
     #[test]
     fn pair_links() {
         assert_eq!(

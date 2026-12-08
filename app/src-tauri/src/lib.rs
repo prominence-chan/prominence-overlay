@@ -5,7 +5,8 @@
 //! a bot on another computer over Tailscale after pairing.
 //!
 //! Windows: "orb" (the avatar, transparent), "panel" (the chat flyout), "selector" (region picker over a frozen
-//! screenshot, made on demand) and "setup" (what the OS has to allow, made on demand). The web UI in ../ui picks its
+//! screenshot, made on demand), "setup" (what the OS has to allow, made on demand) and "intro" (the one-time "hey! i
+//! live here" callout beside the orb after the first setup). The web UI in ../ui picks its
 //! view from ?view= and its theme from env_info().os (Fluent on Windows, libadwaita look on Linux).
 
 mod bridge;
@@ -29,9 +30,16 @@ const PANEL_W: f64 = 340.0;
 const PANEL_MARGIN: f64 = if cfg!(windows) { 0.0 } else { 14.0 };
 const SETUP_W: f64 = 328.0;
 const SETUP_MARGIN: f64 = if cfg!(windows) { 0.0 } else { 20.0 };
+/// The intro window draws its own shadow on both systems (its bubble has a tail, which no DWM frame has).
+const INTRO_MARGIN: f64 = 24.0;
 /// The orb window is 72px with the 48px circle in the middle.
 const ORB_WIN: f64 = 72.0;
 const ORB: f64 = 48.0;
+/// Where the orb starts until it's dragged: the top-right corner of the primary screen's work area, the circle this
+/// far in from both edges.
+const ORB_INSET: f64 = 16.0;
+/// The intro callout: its tail tip stops this far from the orb's circle.
+const INTRO_GAP: f64 = 6.0;
 
 #[derive(Serialize, Deserialize, Default, Clone)]
 struct Remote {
@@ -52,6 +60,11 @@ struct Config {
     setup_done: bool,
     /// Wayland: the screenshot portal has answered once (the setup row's "Allow")
     portal_ok: bool,
+    /// the one-time intro callout ("hey! i live here") has been shown
+    intro_shown: bool,
+    /// the setup panel's Discord switch, off by default: on, questions are mirrored into the Discord DM and the bot
+    /// answers there too; off, the exchange stays in the overlay. Sent with every /send.
+    discord: bool,
 }
 
 #[derive(Default)]
@@ -69,6 +82,10 @@ struct State {
     /// the app that was in front before the panel opened, for /app: (name, window title)
     front: Mutex<Option<(String, String)>>,
     setup_shown: AtomicBool,
+    /// the intro window's size as the page reported it (logical px, shadow margin included)
+    intro_size: Mutex<(f64, f64)>,
+    /// where place_orb put the orb by default (moves to there aren't drags, so they aren't saved)
+    orb_default: Mutex<Option<(i32, i32)>>,
 }
 
 type St<'a> = tauri::State<'a, Arc<State>>;
@@ -134,6 +151,7 @@ struct Env {
     capture_excludes_self: bool,
     /// screenshots work without asking (Windows, X11) or the portal has said yes (Wayland)
     capture_ok: bool,
+    discord: bool,
 }
 
 #[tauri::command]
@@ -156,6 +174,7 @@ async fn env_info(app: AppHandle, st: St<'_>) -> Result<Env, String> {
         hotkeys: *st.hotkeys.lock().unwrap(),
         capture_excludes_self: platform::capture_excludes_self(),
         capture_ok: !wayland || c.portal_ok,
+        discord: c.discord,
     })
 }
 
@@ -335,6 +354,7 @@ fn hide_panel(app: &AppHandle) {
 
 #[tauri::command]
 fn toggle_panel(app: AppHandle, st: St<'_>) {
+    dismiss_intro(app.clone());
     if !st.cfg.lock().unwrap().setup_done {
         open_setup(&app);
         return;
@@ -372,6 +392,7 @@ struct Working {
 #[tauri::command]
 fn send(app: AppHandle, st: St<'_>, text: String, images: Vec<String>) -> Result<(), String> {
     let ep = endpoint(&st)?;
+    let discord = st.cfg.lock().unwrap().discord;
     let pngs: Vec<Vec<u8>> = images.iter().filter_map(|b| B64.decode(b).ok()).collect();
     let state = st.inner().clone();
     state.asking.store(true, Ordering::SeqCst);
@@ -382,6 +403,7 @@ fn send(app: AppHandle, st: St<'_>, text: String, images: Vec<String>) -> Result
         let res = ep.ask(
             &text,
             &pngs,
+            discord,
             &move |label| {
                 let _ = a1.emit_to("panel", "bot-working", Working { label });
             },
@@ -744,6 +766,143 @@ fn finish_setup(app: AppHandle, st: St<'_>) {
         let _ = w.close();
     }
     restore_orb(&app);
+    if !cfg.intro_shown {
+        let app2 = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(350));
+            let app3 = app2.clone();
+            let _ = app2.run_on_main_thread(move || show_intro(&app3));
+        });
+    }
+}
+
+// ---------------------------------------------------------------- intro
+
+/// Which side of the orb the callout goes on: its left when the orb sits on the right half of its screen (or there's
+/// no room on the right), else its right. Returns (left_of_orb, orb circle x, y, diameter, scale) in physical px.
+fn intro_side(app: &AppHandle, bubble_w: f64) -> Option<(bool, i32, i32, i32, f64)> {
+    let orb = win(app, "orb")?;
+    let (op, os) = (orb.outer_position().ok()?, orb.outer_size().ok()?);
+    let s = orb.scale_factor().unwrap_or(1.0);
+    let (mx, mw) = match orb.current_monitor().ok().flatten() {
+        Some(m) => (m.work_area().position.x, m.work_area().size.width as i32),
+        None => (0, 1920),
+    };
+    let px = |v: f64| (v * s).round() as i32;
+    let cd = px(ORB);
+    let pad = (os.width as i32 - cd) / 2;
+    let (cx0, cy0) = (op.x + pad, op.y + pad);
+    let need = px(bubble_w + INTRO_GAP);
+    let room_left = cx0 - mx;
+    let room_right = mx + mw - (cx0 + cd);
+    let left = (cx0 + cd / 2 > mx + mw / 2 && room_left >= need) || room_right < need;
+    Some((left, cx0, cy0, cd, s))
+}
+
+/// The one-time callout pointing at the orb, after the first setup's Done. A transparent, non-activating window
+/// that draws its own bubble, tail and shadow (TeachingTip look on Windows, a popover with its arrow on GNOME); the
+/// page reports its size (`intro_size`), then it's placed and shown. It fades out by itself after a few seconds, or
+/// at once on a click on it or on the orb (which still opens the chat).
+fn show_intro(app: &AppHandle) {
+    let st = app.state::<Arc<State>>();
+    let cfg = {
+        let mut c = st.cfg.lock().unwrap();
+        if c.intro_shown {
+            return;
+        }
+        c.intro_shown = true;
+        c.clone()
+    };
+    save_config(app, &cfg);
+    if win(app, "intro").is_some() {
+        return;
+    }
+    let left = intro_side(app, 220.0).map(|v| v.0).unwrap_or(true);
+    let url = format!("index.html?view=intro&side={}", if left { "left" } else { "right" });
+    let b = WebviewWindowBuilder::new(app, "intro", WebviewUrl::App(url.into()))
+        .title("prominence")
+        .inner_size(300.0, 100.0)
+        .decorations(false)
+        // resizable so GTK doesn't hold it at the webview's 200px minimum (see the orb); it has no frame to drag
+        .resizable(true)
+        .maximizable(false)
+        .minimizable(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .focused(false)
+        .shadow(false)
+        .visible(false);
+    #[cfg(not(target_os = "macos"))]
+    let b = b.transparent(true);
+    if let Ok(w) = b.build() {
+        platform::style_orb(&w); // no activation, kept out of screenshots (Windows)
+    }
+}
+
+/// Put the intro window beside the orb, vertically centered on it, its tail toward it.
+fn place_intro(app: &AppHandle) {
+    let Some(w) = win(app, "intro") else { return };
+    let (ww, wh) = *app.state::<Arc<State>>().intro_size.lock().unwrap();
+    if ww <= 0.0 {
+        return;
+    }
+    let m = INTRO_MARGIN;
+    let Some((left, cx0, cy0, cd, s)) = intro_side(app, ww - 2.0 * m) else { return };
+    let px = |v: f64| (v * s).round() as i32;
+    let (w_px, h_px) = (px(ww), px(wh));
+    let gap = px(INTRO_GAP);
+    let x = if left { cx0 - gap - (w_px - px(m)) } else { cx0 + cd + gap - px(m) };
+    let y = cy0 + cd / 2 - h_px / 2;
+    let size = PhysicalSize::new(w_px as u32, h_px as u32);
+    let _ = w.set_min_size(Some(size));
+    let _ = w.set_max_size(Some(size));
+    let _ = w.set_size(size);
+    let _ = w.set_position(PhysicalPosition::new(x, y));
+    let _ = w.emit("intro-side", if left { "left" } else { "right" });
+}
+
+/// The intro page's size (logical px, its shadow margin included): place it and show it.
+#[tauri::command]
+fn intro_size(app: AppHandle, st: St<'_>, width: f64, height: f64) {
+    *st.intro_size.lock().unwrap() = (width, height);
+    place_intro(&app);
+    if let Some(w) = win(&app, "intro") {
+        if !w.is_visible().unwrap_or(false) {
+            let _ = w.show();
+            platform::keep_on_top(&w);
+            if let Some(o) = win(&app, "orb") {
+                platform::keep_on_top(&o);
+            }
+        }
+    }
+}
+
+/// Fade the intro out and close it (no-op when it isn't up).
+#[tauri::command]
+fn dismiss_intro(app: AppHandle) {
+    let Some(w) = win(&app, "intro") else { return };
+    let _ = w.emit("intro-out", ());
+    let _ = w.set_ignore_cursor_events(true);
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(380));
+        let app2 = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if let Some(w) = win(&app2, "intro") {
+                let _ = w.close();
+            }
+        });
+    });
+}
+
+#[tauri::command]
+fn set_discord(app: AppHandle, st: St<'_>, on: bool) -> bool {
+    let cfg = {
+        let mut c = st.cfg.lock().unwrap();
+        c.discord = on;
+        c.clone()
+    };
+    save_config(&app, &cfg);
+    on
 }
 
 #[tauri::command]
@@ -780,8 +939,34 @@ fn add_shortcuts() -> Result<(), String> {
 }
 
 #[tauri::command]
-fn open_url(app: AppHandle, url: String) -> Result<(), String> {
+fn open_url(app: AppHandle, st: St<'_>, url: String) -> Result<(), String> {
     use tauri_plugin_opener::OpenerExt;
+    // a file from an overlay-only turn: download it with the token into Downloads, then open it
+    if let Some((ep, (path, name))) = endpoint(&st).ok().and_then(|ep| ep.media_path(&url).map(|p| (ep, p))) {
+        let app2 = app.clone();
+        std::thread::spawn(move || {
+            let res = ep.fetch(&path).and_then(|data| {
+                let dir = app2.path().download_dir().unwrap_or_else(|_| std::env::temp_dir());
+                let name: String = name.chars().map(|c| if "/\\:*?\"<>|".contains(c) { '_' } else { c }).collect();
+                let (stem, ext) = match name.rsplit_once('.') {
+                    Some((s, e)) if !s.is_empty() => (s.to_string(), format!(".{e}")),
+                    _ => (name.clone(), String::new()),
+                };
+                let mut dest = dir.join(&name);
+                let mut k = 1;
+                while dest.exists() {
+                    dest = dir.join(format!("{stem} ({k}){ext}"));
+                    k += 1;
+                }
+                std::fs::write(&dest, data).map_err(|e| e.to_string())?;
+                app2.opener().open_path(dest.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
+            });
+            if let Err(e) = res {
+                let _ = app2.emit_to("panel", "bot-error", format!("couldnt open that file: {e}"));
+            }
+        });
+        return Ok(());
+    }
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return Err("only web links".into());
     }
@@ -849,7 +1034,14 @@ fn handle_args(app: &AppHandle, args: &[String]) {
 // ---------------------------------------------------------------- startup
 
 fn place_orb(app: &AppHandle, orb: &WebviewWindow) {
-    let saved = app.state::<Arc<State>>().cfg.lock().unwrap().orb;
+    let st = app.state::<Arc<State>>();
+    let primary = orb.primary_monitor().ok().flatten();
+    // the old default (lower right) used to be saved as if it had been dragged there: treat it as not dragged
+    let old_default = primary.as_ref().map(|m| {
+        let (wa, s) = (m.work_area(), m.scale_factor());
+        (wa.position.x + wa.size.width as i32 - (96.0 * s) as i32, wa.position.y + wa.size.height as i32 - (128.0 * s) as i32)
+    });
+    let saved = st.cfg.lock().unwrap().orb.filter(|&p| Some(p) != old_default);
     let on_screen = |x: i32, y: i32| {
         app.available_monitors().map(|ms| {
             ms.iter().any(|m| {
@@ -863,11 +1055,16 @@ fn place_orb(app: &AppHandle, orb: &WebviewWindow) {
         let _ = orb.set_position(PhysicalPosition::new(x, y));
         return;
     }
-    if let Ok(Some(m)) = orb.primary_monitor() {
+    // not dragged yet: the top-right corner of the primary screen, the circle ORB_INSET in from both edges (not
+    // saved, so it follows the screen until the orb is dragged)
+    if let Some(m) = primary {
         let wa = m.work_area();
         let s = m.scale_factor();
-        let x = wa.position.x + wa.size.width as i32 - (96.0 * s) as i32;
-        let y = wa.position.y + wa.size.height as i32 - (128.0 * s) as i32;
+        let pad = (ORB_WIN - ORB) / 2.0;
+        let x = wa.position.x + wa.size.width as i32 - ((ORB_INSET + ORB + pad) * s).round() as i32;
+        let y = wa.position.y + ((ORB_INSET - pad) * s).round() as i32;
+        *st.orb_default.lock().unwrap() = Some((x, y));
+        st.cfg.lock().unwrap().orb = None;
         let _ = orb.set_position(PhysicalPosition::new(x, y));
     }
 }
@@ -929,7 +1126,8 @@ pub fn run() {
         .on_menu_event(|app, ev| on_menu(app, ev.id().as_ref()))
         .invoke_handler(tauri::generate_handler![
             env_info, pair, use_local, ping, avatar, panel_size, toggle_panel, collapse, peek, send, region, selector_done,
-            screen, clipboard, front_app, tools_menu, setup_open, setup_size, finish_setup, set_autostart, test_capture,
+            screen, clipboard, front_app, tools_menu, setup_open, setup_size, finish_setup, set_autostart, set_discord,
+            test_capture, intro_size, dismiss_intro,
             add_shortcuts, open_url, orb_menu
         ])
         .on_window_event(|w, ev| {
@@ -950,7 +1148,11 @@ pub fn run() {
                     app.state::<Arc<State>>().menu_open.store(false, Ordering::SeqCst);
                 }
                 ("orb", WindowEvent::Moved(p)) => {
+                    place_intro(app); // the intro callout follows the orb while it's up
                     let st = app.state::<Arc<State>>();
+                    if *st.orb_default.lock().unwrap() == Some((p.x, p.y)) {
+                        return;
+                    }
                     st.cfg.lock().unwrap().orb = Some((p.x, p.y));
                     let mut last = st.orb_saved.lock().unwrap();
                     if last.map(|t| t.elapsed() > Duration::from_millis(800)).unwrap_or(true) {

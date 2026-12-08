@@ -11,6 +11,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         chat = ChatController(client: client, icon: icon)
         icon.onClick = { [unowned self] in chat.toggle() }
         icon.onMenu = { [unowned self] e, v in showMenu(e, v) }
+        // after the first setup's Done: point out where the icon lives, once
+        SetupController.shared.onDone = { [unowned self] in
+            if IntroCallout.seen || chat.isOpen { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { IntroCallout.shared.show(near: self.icon) }
+        }
         Avatar.load { [weak self] in self?.icon.setImage($0); SetupController.shared.image = $0 }
         HotKeys.register(id: 1, keyCode: UInt32(kVK_Space), modifiers: UInt32(controlKey | optionKey)) { [unowned self] in
             if chat.isOpen && chat.panel.isKeyWindow { chat.collapse(force: true) } else { chat.open(key: true) }
@@ -77,7 +82,7 @@ func relaunch() {
     NSApp.terminate(nil)
 }
 
-/// `ProminenceOverlay --selftest "<question>" [--rect x,y,w,h] [--save file.png]`: capture a region of the main
+/// `ProminenceOverlay --selftest "<question>" [--rect x,y,w,h] [--save file.png] [--discord on|off]`: capture a region of the main
 /// screen with the same ScreenCaptureKit path the selector uses, send it through the same client, print the replies.
 func selfTest(_ args: [String]) {
     func val(_ k: String) -> String? { args.firstIndex(of: k).flatMap { args.indices.contains($0 + 1) ? args[$0 + 1] : nil } }
@@ -95,10 +100,12 @@ func selfTest(_ args: [String]) {
             print("captured \(cg.width)x\(cg.height), \(png.count) bytes")
             if let path = val("--save") { try png.write(to: URL(fileURLWithPath: path)) }
             if args.contains("--capture-only") { exit(0) }
-            try await BotClient().ask(text: question, images: [png], onWorking: { w in
+            let discord = val("--discord").map { $0 == "on" || $0 == "true" || $0 == "1" }
+            print("discord:", discord ?? Config.discord)
+            try await BotClient().ask(text: question, images: [png], discord: discord, onWorking: { w in
                 if let w { print("working:", w.isEmpty ? "…" : w) }
             }, onMessage: { m in
-                print("BOT:", m.text, m.images.isEmpty ? "" : "\(m.images)")
+                print("BOT:", m.text, m.images.isEmpty ? "" : "\(m.images)", m.files.isEmpty ? "" : "\(m.files.map(\.url))")
             })
             print("done")
             exit(0)
@@ -110,7 +117,7 @@ func selfTest(_ args: [String]) {
 }
 
 /// `--uitest <state> [--dark|--light]`: a second copy staged in one state over a fixed backdrop, for screenshots
-/// (no bot traffic). States: icon, hover, working, expanded, thumb, reply, selector. Prints `RECT x y w h` (top-left
+/// (no bot traffic). States: icon, hover, working, expanded, thumb, reply, selector, intro, …. Prints `RECT x y w h` (top-left
 /// screen points) to capture, and exits after 5s.
 final class UITestDelegate: NSObject, NSApplicationDelegate {
     var icon: IconController!
@@ -130,7 +137,8 @@ final class UITestDelegate: NSObject, NSApplicationDelegate {
         backdrop.level = .floating
         backdrop.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         backdrop.contentView = BackdropView(dark: dark)
-        backdrop.orderFrontRegardless()
+        // PROM_UITEST_DESKTOP=1: no fake backdrop, the clone sits on the real desktop
+        if ProcessInfo.processInfo.environment["PROM_UITEST_DESKTOP"] == nil { backdrop.orderFrontRegardless() }
 
         icon = IconController()
         // the orb at a fixed spot over the backdrop, whatever the window's shadow padding
@@ -140,7 +148,9 @@ final class UITestDelegate: NSObject, NSApplicationDelegate {
         let top = sf.maxY - area.maxY
         print("RECT \(Int(area.minX)) \(Int(top)) \(Int(area.width)) \(Int(area.height))")
         fflush(stdout)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { exit(0) }
+        // PROM_UITEST_HOLD=<seconds>: stay up that long (a clone to screenshot by hand) instead of 5 s
+        let hold = Double(ProcessInfo.processInfo.environment["PROM_UITEST_HOLD"] ?? "") ?? 5
+        DispatchQueue.main.asyncAfter(deadline: .now() + hold) { exit(0) }
         // stage after launch settles (a just-launched accessory app can lose key once)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self.stage(state, dark: dark, area: area) }
     }
@@ -154,6 +164,11 @@ final class UITestDelegate: NSObject, NSApplicationDelegate {
             if let w = SetupController.shared.window {  // centered over the backdrop so the RECT captures it
                 w.setFrameOrigin(NSPoint(x: area.midX - w.frame.width / 2, y: area.midY - w.frame.height / 2 + 60))
             }
+        case "intro", "intro-left":  // the first-run bubble, held (intro-left: orb on the left half, bubble flips right)
+            if state == "intro-left" {
+                icon.panel.setFrameOrigin(NSPoint(x: area.minX + 60 - AvatarView.pad, y: area.minY + 240 - AvatarView.pad))
+            }
+            IntroCallout.shared.show(near: icon, persist: false, hold: true)
         case "backdrop": icon.panel.orderOut(nil)  // the backdrop alone, to diff shadows against
         case "hover": icon.view.setHover(true)
         case "drag": icon.view.uitestDrag()
@@ -195,6 +210,12 @@ final class UITestDelegate: NSObject, NSApplicationDelegate {
             chat.addBubble(text: "ok do the overlay one", fromUser: true)
             chat.open(key: true)
             if state == "working-reply" { chat.uitestWorking("reading files") } else { chat.uitestWorking("") }
+        case "transcript":  // PROM_UITEST_TRANSCRIPT=<json [{who: "me"|"bot", text}]>: stage a given chat, for screenshots
+            let path = ProcessInfo.processInfo.environment["PROM_UITEST_TRANSCRIPT"] ?? ""
+            let rows = (try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: path)))) as? [[String: String]] ?? []
+            for r in rows { chat.addBubble(text: r["text"] ?? "", fromUser: r["who"] != "bot") }
+            chat.open(key: true)
+            chat.uitestWorking(nil)
         case "note":
             chat.addBubble(text: "what changed in the overlay?", fromUser: true)
             chat.addBubble(text: "couldnt reach the bot: cant find the bot's endpoint file (is prominence-chan running on this computer?)",

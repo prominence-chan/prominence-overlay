@@ -1,4 +1,4 @@
-// One page, four views (?view=orb|panel|selector|setup), each one of the macOS app's pieces with the same structure,
+// One page, five views (?view=orb|panel|selector|setup|intro), each one of the macOS app's pieces with the same structure,
 // wording and states; the theme (colors, type, radii, icons, control styling) follows the OS. Outside Tauri (a plain
 // browser) it runs on a mock backend so every state can be previewed: ?os=windows|linux &scheme=dark|light, and
 // ?scene=<state> stages a whole desktop scene (tools/preview).
@@ -21,10 +21,10 @@
     const wayland = Q.get("wayland") === "1";
     const env = {
       os, scheme: Q.get("scheme") || "dark", accent: Q.get("accent") || (os === "windows" ? "#0078d4" : "#3584e4"),
-      wayland, desktop: os === "linux" ? "GNOME" : "", mode: "local", host: "127.0.0.1", version: "0.1.0",
+      wayland, desktop: os === "linux" ? "GNOME" : "", mode: "local", host: "127.0.0.1", version: "1.0.0",
       autostart: Q.get("autostart") !== "0", hotkeys: (Q.get("hotkeys") || "1,1").split(",").map(v => v === "1"),
       gnome_shortcuts: Q.get("shortcuts") === "1", capture_ok: !wayland || Q.get("capture") === "1",
-      capture_excludes_self: os === "windows",
+      capture_excludes_self: os === "windows", discord: Q.get("discord") === "1",
     };
     return {
       env,
@@ -40,6 +40,7 @@
         if (cmd === "test_capture") { env.capture_ok = true; return "2560×1440"; }
         if (cmd === "add_shortcuts") { env.gnome_shortcuts = true; return null; }
         if (cmd === "set_autostart") { env.autostart = args.on; return args.on; }
+        if (cmd === "set_discord") { env.discord = args.on; return args.on; }
         if (cmd === "front_app") return '[in Firefox: "Release notes"] ';
         return null;
       },
@@ -62,6 +63,7 @@
       screenrec: '<rect x="1.5" y="3" width="13" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="8" cy="7.5" r="2" fill="currentColor"/><path d="M5.5 14h5" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/>',
       power: '<path d="M8 1.75V8M4.75 3.6a5.25 5.25 0 1 0 6.5 0" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/>',
       keys: '<rect x="1.5" y="3.5" width="13" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.1"/><path d="M4 6.25h.01M6.65 6.25h.01M9.35 6.25h.01M12 6.25h.01M4 8.25h.01M12 8.25h.01M5.75 10.25h4.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>',
+      chat: '<path d="M3 2.5h6.5A1.5 1.5 0 0 1 11 4v3.5A1.5 1.5 0 0 1 9.5 9H5.5L3 11V9A1.5 1.5 0 0 1 1.5 7.5V4A1.5 1.5 0 0 1 3 2.5Z" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/><path d="M11 5.5h2A1.5 1.5 0 0 1 14.5 7v3.5A1.5 1.5 0 0 1 13 12v2l-2.5-2H8A1.5 1.5 0 0 1 6.5 10.5V9" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/>',
       check: '<path d="M3 8.5l3.25 3.25L13 5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>',
     },
     linux: {
@@ -73,6 +75,7 @@
       screenrec: '<rect x="1" y="2.5" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="8" cy="7.5" r="2.25" fill="currentColor"/>',
       power: '<path d="M8 1.5v6M4.5 3.3a5.5 5.5 0 1 0 7 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
       keys: '<rect x="1" y="3" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M4.5 6.5h1M7.5 6.5h1M10.5 6.5h1M5 9.75h6" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>',
+      chat: '<path d="M3 2h6.5A1.5 1.5 0 0 1 11 3.5v4A1.5 1.5 0 0 1 9.5 9H5.5L2.5 11.5V9A1.5 1.5 0 0 1 1 7.5v-4A1.5 1.5 0 0 1 2.5 2Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M11.5 5.5h1.5A2 2 0 0 1 15 7.5v3a2 2 0 0 1-2 2v1.75L10.75 12.5H8.5a2 2 0 0 1-2-2" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>',
       check: '<path d="M3 8.5l3.25 3.25L13 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
     },
   };
@@ -541,6 +544,12 @@
       sw.setAttribute("aria-checked", !!ENV.autostart);
       setRow("login", !!ENV.autostart);
 
+      // off (the default): the bot answers only here and posts nothing in the Discord DM
+      const dsw = q('[data-row="discord"] .switch');
+      dsw.classList.toggle("on", !!ENV.discord);
+      dsw.setAttribute("aria-checked", !!ENV.discord);
+      setRow("discord", !!ENV.discord, ENV.discord ? "chats also show in your dm" : "chats stay here");
+
       const keys = "Ctrl+Alt+Space ask · Ctrl+Alt+R region";
       if (linux && ENV.wayland && (ENV.desktop || "").includes("GNOME")) {
         if (ENV.gnome_shortcuts) setRow("keys", true, keys, []);
@@ -562,6 +571,10 @@
       try { ENV.autostart = await api.invoke("set_autostart", { on: !ENV.autostart }); } catch (e) { /* leave it */ }
       render();
     };
+    q('[data-row="discord"] .switch').onclick = async () => {
+      try { ENV.discord = await api.invoke("set_discord", { on: !ENV.discord }); } catch (e) { /* leave it */ }
+      render();
+    };
     q('[data-act="done"]').onclick = () => api.invoke("finish_setup");
     api.listen("setup-open", async () => {
       ENV = await api.invoke("env_info");
@@ -572,8 +585,36 @@
     return { el, render };
   }
 
+  // ------------------------------------------------------------------ intro (Intro.swift)
+  // the one-time callout beside the orb after the first setup: "hey! i live here" and how to open the chat, its tail
+  // pointing at the orb (data-side: which side of the orb the bubble is on). Fades in, fades out by itself after a
+  // few seconds, or at once when it or the orb is clicked (the orb click still opens the chat).
+  function introView(into) {
+    const el = mount("t-intro", into);
+    const side = Q.get("side") || "left";
+    el.dataset.side = side;
+    const keys = ENV && ENV.hotkeys && ENV.hotkeys[0] && !ENV.wayland;
+    el.querySelector(".i-detail").textContent = keys ? "click me or press Ctrl+Alt+Space" : "click me to chat";
+    el.setAttribute("aria-label", "hey! i live here");
+    let gone = false;
+    const out = () => { gone = true; el.classList.add("out"); };
+    const dismiss = () => { if (gone) return; out(); if (!mock) api.invoke("dismiss_intro"); };
+    el.addEventListener("click", dismiss);
+    if (!mock) {
+      api.listen("intro-out", out);
+      api.listen("intro-side", s => { el.dataset.side = s; });
+      document.fonts.ready.then(() => requestAnimationFrame(() => {
+        const m = parseFloat(getComputedStyle(document.body).paddingTop) || 0;
+        const r = el.getBoundingClientRect();
+        api.invoke("intro_size", { width: Math.ceil(r.width + 2 * m), height: Math.ceil(r.height + 2 * m) });
+      }));
+      setTimeout(dismiss, 9000);
+    }
+    return el;
+  }
+
   // ------------------------------------------------------------------ boot
-  window.Overlay = { api, applyTheme, orbView, panelView, selectorView, setupView, emit, mock, Q,
+  window.Overlay = { api, applyTheme, orbView, panelView, selectorView, setupView, introView, emit, mock, Q,
                      get env() { return ENV; } };
   (async () => {
     try { await applyTheme(); } catch (e) { console.error(e); }
@@ -583,7 +624,7 @@
       document.body.appendChild(s);
       return; // the scene boots the views and marks the page booted
     }
-    ({ orb: orbView, panel: panelView, selector: selectorView, setup: setupView }[VIEW] || panelView)();
+    ({ orb: orbView, panel: panelView, selector: selectorView, setup: setupView, intro: introView }[VIEW] || panelView)();
     api.listen("theme-changed", applyTheme);
     html.classList.add("booted");
   })();

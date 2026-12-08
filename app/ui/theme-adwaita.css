@@ -60,3 +60,10 @@ html.os-linux.light {
 html.os-linux .card { transform-origin: 100% 100%; }
 html.os-linux .card[data-side="right"] { transform-origin: 0 100%; }
 html.os-linux .sel-hint { padding-left: 18px; }
+
+/* intro callout: a popover with its arrow (popover_bg_color, 15px radius, the popover outline and shadow) */
+html.os-linux { --intro-margin: 24px; --intro-px: 14px; --r-intro: 15px; --r-intro-tip: 3px; }
+html.os-linux.dark { --intro-bg: #36363a; --intro-line: rgba(0, 0, 0, .55);
+  --intro-shadow: drop-shadow(0 1px 3px rgba(0, 0, 0, .3)) drop-shadow(0 3px 8px rgba(0, 0, 0, .25)); }
+html.os-linux.light { --intro-bg: #fff; --intro-line: rgba(0, 0, 6, .1);
+  --intro-shadow: drop-shadow(0 1px 3px rgba(0, 0, 6, .09)) drop-shadow(0 3px 8px rgba(0, 0, 6, .07)); }

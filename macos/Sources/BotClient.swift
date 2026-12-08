@@ -1,7 +1,7 @@
 import Foundation
 
-struct BotFile: Decodable { let name: String; let url: String }
-struct BotMessage: Decodable { let id: String; let text: String; let images: [String]; let files: [BotFile] }
+struct BotFile: Decodable { let name: String; var url: String }
+struct BotMessage: Decodable { let id: String; let text: String; var images: [String]; var files: [BotFile] }
 struct StatusResp: Decodable { let done: Bool; let working: String?; let messages: [BotMessage]; let unknown: Bool? }
 struct SendResp: Decodable { let id: String?; let after: String?; let immediate: String? }
 
@@ -37,6 +37,27 @@ final class BotClient {
         return data
     }
 
+    /// Images and files from a turn with Discord off have no CDN url: the bot serves them at `/media?k=…` behind the
+    /// token. Fetch those into the app's cache and point the message at the local copies (file:// URLs), so the chat
+    /// panel shows and opens them like any other.
+    private func resolve(_ m: BotMessage) async -> BotMessage {
+        var m = m
+        func local(_ path: String, name: String?) async -> String? {
+            guard path.hasPrefix("/"), let data = try? await request(path, timeout: 120) else { return nil }
+            let key = URLComponents(string: path)?.queryItems?.first { $0.name == "k" }?.value ?? UUID().uuidString
+            let dir = Config.supportDir.appendingPathComponent("media/\(key.replacingOccurrences(of: "/", with: "_"))")
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let file = dir.appendingPathComponent((name ?? key).replacingOccurrences(of: "/", with: "_"))
+            guard (try? data.write(to: file)) != nil else { return nil }
+            return file.absoluteString
+        }
+        var imgs: [String] = []
+        for u in m.images { imgs.append(await local(u, name: nil) ?? u) }
+        m.images = imgs
+        for k in m.files.indices { m.files[k].url = await local(m.files[k].url, name: m.files[k].name) ?? m.files[k].url }
+        return m
+    }
+
     func ping() async -> Bool {
         (try? await request("/ping", timeout: 3)) != nil
     }
@@ -48,9 +69,11 @@ final class BotClient {
 
     /// Send a question and follow it until the bot's turn is over. `onMessage` gets each bot message once, in order;
     /// `onWorking` gets the current activity ("" = thinking) and nil when done. Callbacks run on the main queue.
-    func ask(text: String, images: [Data], onWorking: @escaping (String?) -> Void,
+    /// `discord`: the setup switch unless given (the self-test's `--discord on|off`).
+    func ask(text: String, images: [Data], discord: Bool? = nil, onWorking: @escaping (String?) -> Void,
              onMessage: @escaping (BotMessage) -> Void) async throws {
-        let payload: [String: Any] = ["text": text, "images": images.map { $0.base64EncodedString() }]
+        let payload: [String: Any] = ["text": text, "images": images.map { $0.base64EncodedString() },
+                                      "discord": discord ?? Config.discord]
         let body = try JSONSerialization.data(withJSONObject: payload)
         let sent = try JSONDecoder().decode(SendResp.self, from: try await request("/send", method: "POST", body: body, timeout: 90))
         if let imm = sent.immediate {
@@ -74,11 +97,12 @@ final class BotClient {
             for m in st.messages where !seen.contains(m.id) {
                 seen.insert(m.id)
                 if let a = UInt64(after), let b = UInt64(m.id), b > a { after = m.id }
-                await MainActor.run { onMessage(m) }
+                let r = await resolve(m)
+                await MainActor.run { onMessage(r) }
             }
             if st.unknown == true {
                 await MainActor.run { onWorking(nil) }
-                throw BotError(message: "the bot restarted and lost track of that one, check the dm")
+                throw BotError(message: "the bot restarted and lost track of that one" + ((discord ?? Config.discord) ? ", check the dm" : ""))
             }
             if st.done {
                 if finalPass { break }

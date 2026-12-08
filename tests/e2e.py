@@ -6,9 +6,11 @@
    and writes its endpoint file where the overlay looks. --bot (or $PROMINENCE_CHAN_DIR) is a prominence-chan
    checkout; default ./prominence-chan, then ../prominence-chan;
 2. shows a known pattern (red / green / blue / yellow quarters) in a plain window on the left of the screen;
-3. starts the overlay and finds its orb on screen (the mock's avatar is a magenta disc);
+3. puts the orb on the right edge, a bit below the middle (as if dragged there: at the default top-right spot the
+   panel grows downward, so its input row wouldn't stay level with the orb), starts the overlay and finds the orb
+   on screen (the mock's avatar is a magenta disc);
 4. clicks the orb, types a question, presses Enter, waits until the bridge has the text and the reply was picked
-   up, and checks the panel changed on screen;
+   up, checks the panel changed on screen and that the question went out with Discord off (the default);
 5. types /region, drags a rectangle across the middle of the pattern, asks about it, and checks the bridge got
    the text plus a PNG whose four quarters are red, green, blue and yellow;
 6. saves a screenshot after every step (1-orb.png ... 7-region-reply.png) and a summary in result.json.
@@ -140,6 +142,32 @@ class Run:
         d = ImageChops.difference(a.crop(box), b.crop(box)).convert("L").point(lambda v: 255 if v > 24 else 0)
         return sum(1 for v in d.getdata() if v) / (d.width * d.height)
 
+    def place_orb(self):
+        """Save an orb position the way a drag would: its circle's center 160pt in from the right edge and 55% of the
+        way down the main screen (macOS: the app's defaults, in points; Windows/Linux: config.json, in pixels)."""
+        w, h = self.gui.size()
+        cx, cy = w - 160, int(h * 0.55)
+        if sys.platform == "darwin":
+            pad, orb = 44, 48  # AvatarView.pad (= Theme.shadowMargin), Config.iconSize
+            for key, val in (("iconX", cx - orb / 2 - pad), ("iconY", h - cy - orb / 2 - pad), ("iconPad", pad)):
+                subprocess.run(["defaults", "write", "com.prominence.overlay", key, "-float", str(val)], check=True)
+            return cx, cy
+        k = self.scale(self.grab())
+        if sys.platform == "win32":
+            base = os.environ.get("APPDATA") or os.path.expanduser("~\\AppData\\Roaming")
+        else:
+            base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+        path = os.path.join(base, "chat.prominence.overlay", "config.json")
+        try:
+            cfg = json.load(open(path))
+        except (OSError, ValueError):
+            cfg = {}
+        cfg["orb"] = [round((cx - 36) * k), round((cy - 36) * k)]  # the 72px orb window around the 48px circle
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            json.dump(cfg, f)
+        return cx, cy
+
     def type_line(self, text):
         self.gui.write(text, interval=0.03)
         time.sleep(0.3)
@@ -154,6 +182,7 @@ class Run:
         self.spawn([sys.executable, os.path.abspath(__file__), "pattern", str(PATTERN["x"]), str(PATTERN["y"]),
                     str(PATTERN["size"])], "pattern")
         time.sleep(3)
+        self.step("orb placed", at=self.place_orb())
         env = dict(os.environ, PROMINENCE_OVERLAY_SHOW_IN_CAPTURES="1")
         app = self.spawn(self.cmd, "overlay", env=env)
         self.step("screen", size=list(g.size()))
@@ -189,6 +218,8 @@ class Run:
         time.sleep(3)
         after = self.shot("reply")
         self.step("bridge got the question", got and not got["images"], entry=got)
+        if got and "discord" in got:  # (a bridge from before the Discord switch doesn't log it)
+            self.step("sent with discord off", got["discord"] is False)
         self.step("reply picked up", got and any(r.get("delivered") and r.get("id") == got["id"] for r in self.sent()))
         area = (int((ox - 480) * k), int((oy - 520) * k), int((ox + 60) * k), int((oy + 60) * k))
         delta = self.changed(before, after, area)

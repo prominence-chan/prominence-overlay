@@ -10,7 +10,8 @@
 </head>
 <body>
 <!-- Same pieces as the macOS app (../macos): the orb, the chat panel (bubbles, then one input row with the
-     thumbnails, the text, the region chip, the tools chip and send), the region selector and the setup panel.
+     thumbnails, the text, the region chip, the tools chip and send), the region selector, the setup panel and the
+     one-time intro callout.
      Only the theme differs per OS (theme-win11.css / theme-adwaita.css, icons in app.js). -->
 
 <template id="t-orb">
@@ -69,6 +70,12 @@
       <div class="s-ctl"><button class="switch" role="switch"><i></i></button></div>
     </div>
     <div class="s-sep"></div>
+    <div class="s-row" data-row="discord">
+      <div class="s-disc"><svg><use href="#i-chat"/></svg></div>
+      <div class="s-text"><div class="s-name">Discord</div><div class="s-detail"></div></div>
+      <div class="s-ctl"><button class="switch" role="switch"><i></i></button></div>
+    </div>
+    <div class="s-sep"></div>
     <div class="s-row" data-row="keys">
       <div class="s-disc"><svg><use href="#i-keys"/></svg></div>
       <div class="s-text"><div class="s-name">Shortcuts</div><div class="s-detail"></div></div>
@@ -76,6 +83,13 @@
     </div>
     <div class="s-sep"></div>
     <div class="s-foot"><button class="pill prominent" data-act="done">Done</button></div>
+  </div>
+</template>
+
+<template id="t-intro">
+  <div class="intro" role="button">
+    <div class="i-body"><div class="i-title">hey! i live here</div><div class="i-detail"></div></div>
+    <div class="i-tail"></div>
   </div>
 </template>
 

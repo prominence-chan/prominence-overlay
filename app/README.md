@@ -52,10 +52,22 @@ what the OS needs, then Done:
 - Screen capture: Windows and X11 need nothing ("on"). Wayland goes through the xdg-desktop-portal Screenshot API
   ("Allow" once; region capture uses the desktop's own picker).
 - Start at login: a switch (Run key on Windows, `~/.config/autostart` on Linux).
+- Discord: a switch, off by default (saved in the app's `config.json`, sent with every question). Off: the bot answers
+  only in the overlay and posts nothing in the Discord DM; images/files it sends come from the bot's `/media`
+  endpoint (files are saved to Downloads when clicked). On: questions are mirrored into the DM and replies show in
+  both, like before.
 - Shortcuts: Ctrl+Alt+Space ask · Ctrl+Alt+R region. Wayland has no global hotkeys, so on GNOME "Add" creates the
   two custom shortcuts (they run `prominence-overlay --toggle` / `--region`, which the running instance picks up);
   elsewhere bind those commands yourself. The windows run through XWayland so the avatar can stay on top and
   remember where you dragged it (`PROM_NATIVE_WAYLAND=1` opts out).
+
+After Done, a one-time intro (as on the mac): a callout beside the avatar, "hey! i live here" / "click me or press
+Ctrl+Alt+Space" ("click me to chat" without hotkeys), its tail pointing at the avatar on whichever side has room: a
+TeachingTip on Windows, a popover with its arrow on GNOME (its own transparent `intro` window). It fades out after 9s,
+or at once on a click on it or on the avatar (which still opens the chat). Shown once (`intro_shown` in `config.json`).
+
+The avatar starts in the top-right corner of the primary screen (16px in from the work area's edges) until you drag
+it; dragged positions are remembered.
 
 Right-click the avatar (the mac menu): Ask…, Region Screenshot, Clear Chat, Setup…, Relaunch, Quit. Drag it
 anywhere. In the box: Enter sends, Esc closes, paste an image straight in. The `+` chip opens the tools menu: Region
@@ -91,7 +103,9 @@ The `.msi` needs WiX, which only runs on Windows: CI (`.github/workflows/ci.yml`
 
 - UI without the app: open `ui/index.html?view=panel&os=windows&scheme=dark&demo=reply,thumb` in a browser (mock
   backend). Views: `orb`, `panel`, `selector`, `setup`; `os=windows|linux`, `scheme=dark|light`, `accent=%23hex`,
-  `demo=reply,working,thumb,note,typed`, setup extras `bot=down`, `wayland=1`, `mode=remote`.
+  `demo=reply,working,thumb,note,typed`, setup extras `bot=down`, `wayland=1`, `mode=remote`, `discord=1`. The intro
+  callout has preview scenes too: `tools/preview/render.sh intro intro-left` (and `mac.sh intro intro-left` for the
+  mac twin).
 - Without a bot: `python3 overlay_bridge.py mock --log sent.jsonl` (in a prominence-chan checkout) serves the real endpoint with a
   stand-in backend that answers with what it received.
 - `tests/e2e.py` (repo root) drives an installed overlay end to end (open, ask, region capture of a known pattern,
