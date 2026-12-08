@@ -208,20 +208,30 @@ class Run:
         opened = self.shot("panel")
         delta = self.changed(im, opened, (0, 0, im.width, im.height))
         self.step("panel opened", delta > 0.003, changed=round(delta, 4))
+        area = (int((ox - 480) * k), int((oy - 520) * k), int((ox + 60) * k), int((oy + 60) * k))
+        time.sleep(1)
+        self.reopen_if_collapsed(im, area, ox, oy, "after opening")
         self.focus_input(ox, oy)
 
         # 3. a question
         q1 = "hello from the e2e test"
         before = self.grab()
         self.type_line(q1)
-        got = self.wait_sent(q1)
+        got = self.wait_sent(q1, timeout=20)
+        if not got:  # the keystrokes went nowhere (the panel folded up as they were typed): once more
+            self.step("question not sent, retrying", True)
+            self.reopen_if_collapsed(im, area, ox, oy, "before the retry")
+            self.focus_input(ox, oy)
+            self.gui.hotkey("command" if sys.platform == "darwin" else "ctrl", "a")
+            before = self.grab()
+            self.type_line(q1)
+            got = self.wait_sent(q1)
         time.sleep(3)
         after = self.shot("reply")
         self.step("bridge got the question", got and not got["images"], entry=got)
         if got and "discord" in got:  # (a bridge from before the Discord switch doesn't log it)
             self.step("sent with discord off", got["discord"] is False)
         self.step("reply picked up", got and any(r.get("delivered") and r.get("id") == got["id"] for r in self.sent()))
-        area = (int((ox - 480) * k), int((oy - 520) * k), int((ox + 60) * k), int((oy + 60) * k))
         delta = self.changed(before, after, area)
         self.step("reply rendered", delta > 0.01, changed=round(delta, 4))
 
@@ -240,7 +250,7 @@ class Run:
         g.mouseUp()
         time.sleep(2.5)
         self.shot("attached")
-        self.reopen_if_collapsed(im, area, ox, oy)
+        self.reopen_if_collapsed(im, area, ox, oy, "after the selector")
         self.focus_input(ox, oy)
         q2 = "what is in this region"
         self.type_line(q2)
@@ -259,12 +269,13 @@ class Run:
                       quarters=got["quarters"])
         return all(st["ok"] for st in self.steps)
 
-    def reopen_if_collapsed(self, closed, area, ox, oy):
-        """The panel can lose the keyboard and fold back into the orb after the region selector closes (on CI, a
-        system prompt on screen can take it). The attachment stays, so a click on the orb brings it all back."""
+    def reopen_if_collapsed(self, closed, area, ox, oy, when):
+        """The panel can lose the keyboard and fold back into the orb (on CI a system prompt that pops up, like
+        macOS's local network one, can take it), right after it opened or after the region selector closes. Any
+        attachment stays, so a click on the orb brings it all back."""
         delta = self.changed(closed, self.grab(), area)
         if delta < 0.003:
-            self.step("panel collapsed after the selector, reopening", True, changed=round(delta, 4))
+            self.step(f"panel collapsed {when}, reopening", True, changed=round(delta, 4))
             self.gui.click(ox, oy)
             time.sleep(2.5)
 
