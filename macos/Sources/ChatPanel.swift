@@ -580,6 +580,23 @@ final class ChatController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                 self?.collapse()
             }
         }
+        checkOnScreen(generation)
+    }
+
+    /// The panel has been seen open as far as AppKit is concerned (visible, key) while the window server showed
+    /// nothing, until a relaunch. Not reproduced yet, so record what the window looked like when it happens.
+    private func checkOnScreen(_ gen: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in
+            guard let self, self.generation == gen, self.shown, self.panel.isVisible else { return }
+            let info = (CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(self.panel.windowNumber))
+                        as? [[String: Any]])?.first
+            if (info?[kCGWindowIsOnscreen as String] as? Bool) == true { return }
+            log("chat open but not on screen: activeSpace=\(self.panel.isOnActiveSpace)"
+                + " occluded=\(!self.panel.occlusionState.contains(.visible)) key=\(self.panel.isKeyWindow)"
+                + " appHidden=\(NSApp.isHidden) appActive=\(NSApp.isActive) alpha=\(self.panel.alphaValue)"
+                + " level=\(self.panel.level.rawValue) behavior=\(self.panel.collectionBehavior.rawValue)"
+                + " frame=\(self.panel.frame) windows=\(NSApp.windows.count) server=\(info == nil ? "no window" : "ordered out")")
+        }
     }
 
     func collapse(force: Bool = false) {
