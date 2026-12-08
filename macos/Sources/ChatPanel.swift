@@ -107,7 +107,9 @@ private final class TypingDots: NSView {
 /// Bubble copy: a non-editable, selectable text view sized to its text (wrapping at `maxW`). A text view rather
 /// than a label because labels paint links in the system blue; this one paints them in the accent.
 private final class BubbleText: NSTextView {
-    private let maxW: CGFloat
+    private var maxW: CGFloat
+    /// how much narrower than the panel this text wraps (set by the panel, so a resize can reflow it)
+    var inset: CGFloat = 0
     init(_ attr: NSAttributedString, maxW: CGFloat, onAccent: Bool) {
         self.maxW = maxW
         let storage = NSTextStorage(attributedString: attr)
@@ -136,6 +138,14 @@ private final class BubbleText: NSTextView {
     }
     override init(frame: NSRect, textContainer: NSTextContainer?) { fatalError() }
     required init?(coder: NSCoder) { fatalError() }
+    /// Rewrap for a new panel width.
+    func reflow(panelWidth: CGFloat) {
+        let w = max(120, panelWidth - inset)
+        guard abs(w - maxW) > 0.5 else { return }
+        maxW = w
+        textContainer?.size = NSSize(width: w, height: .greatestFiniteMagnitude)
+        invalidateIntrinsicContentSize()
+    }
     override var intrinsicContentSize: NSSize {
         guard let lm = layoutManager, let tc = textContainer else { return .zero }
         lm.ensureLayout(for: tc)
@@ -205,7 +215,8 @@ private final class InputField: NSTextField {
     }
 }
 
-/// Corner handle on the panel's outer top corner: drag it to make the chat wider/narrower and taller/shorter.
+/// Corner handle on the panel's outer bottom corner (lower left when the orb is on the right): drag sideways for
+/// width, down for a taller chat (up for shorter). Works with the orb at the top of the screen too.
 private final class ResizeGrip: NSView {
     var onDrag: ((CGFloat, CGFloat) -> Void)?   // screen-space delta since the last event
     var onEnd: (() -> Void)?
@@ -225,11 +236,12 @@ private final class ResizeGrip: NSView {
         // two short diagonal strokes in the corner, like a window's resize grip
         let path = NSBezierPath()
         let w = bounds.width, h = bounds.height
+        let e: CGFloat = 9  // clear of the capsule's rounded end
         for k in [CGFloat(5), 9] {
             if leftSide {
-                path.move(to: NSPoint(x: 5, y: h - 5 - k)); path.line(to: NSPoint(x: 5 + k, y: h - 5))
+                path.move(to: NSPoint(x: e, y: e + k)); path.line(to: NSPoint(x: e + k, y: e))
             } else {
-                path.move(to: NSPoint(x: w - 5 - k, y: h - 5)); path.line(to: NSPoint(x: w - 5, y: h - 5 - k))
+                path.move(to: NSPoint(x: w - e - k, y: e)); path.line(to: NSPoint(x: w - e, y: e + k))
             }
         }
         path.lineWidth = 1.2
@@ -438,8 +450,17 @@ final class ChatController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         chatWidth = min(max(chatWidth + (leftSide ? -dx : dx), 280), min(900, vf.width - Theme.orb - 40))
         stackWidth.constant = chatWidth
         let current = scrollHost.isHidden ? 0 : scrollHeight.constant
-        userScroll = min(max(current + dy, 80), vf.height - Theme.orb - 60)
+        userScroll = min(max(current - dy, 80), vf.height - Theme.orb - 60)  // the grip is at the bottom: down = taller
+        reflowBubbles()
         reposition(scroll: false)
+    }
+
+    /// Rewrap every text bubble to the current width.
+    private func reflowBubbles() {
+        func walk(_ v: NSView) {
+            if let t = v as? BubbleText { t.reflow(panelWidth: chatWidth) } else { v.subviews.forEach(walk) }
+        }
+        walk(bubbles)
     }
 
     /// Lay the panel out again. The newest message is scrolled into view only when the owner was already at the
@@ -475,8 +496,7 @@ final class ChatController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         updateFade(overflowing: hasBubbles && docH > scrollHeight.constant)
         let leftSide = icon.orbFrame.midX > glassFrame.midX
         grip.leftSide = leftSide
-        grip.frame.origin = NSPoint(x: leftSide ? 0 : glassFrame.width - grip.frame.width,
-                                    y: glassFrame.height - grip.frame.height)
+        grip.frame.origin = NSPoint(x: leftSide ? 0 : glassFrame.width - grip.frame.width, y: 0)
         grip.isHidden = !hasBubbles
         if force || (scroll && pinnedToBottom) {
             scrollToBottom()
@@ -874,7 +894,9 @@ final class ChatController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     }
 
     private func label(_ attr: NSAttributedString, maxW: CGFloat, onAccent: Bool = false) -> NSView {
-        BubbleText(attr, maxW: maxW, onAccent: onAccent)
+        let t = BubbleText(attr, maxW: maxW, onAccent: onAccent)
+        t.inset = chatWidth - maxW
+        return t
     }
 
     private func textRow(_ s: String, fromUser: Bool) -> NSView {
