@@ -1,5 +1,5 @@
 #!/bin/bash
-# Installs prominence-chan (the bot) and its desktop overlay from this bundle (macOS or Linux).
+# Installs the prominence overlay and prominence-chan (the bot it needs) from this bundle (macOS or Linux).
 #   ./install.sh              install both, start the overlay
 #   ./install.sh --no-start   install only
 # PROMINENCE_DIR=<folder> puts the bot somewhere other than ~/prominence-chan. An existing bot there is left alone.

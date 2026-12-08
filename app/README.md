@@ -3,7 +3,7 @@
 prominence-chan as a small round avatar that floats above every app. Click it for a small chat panel beside it:
 bubbles above, one input row below with the text, the region chip, the `+` tools chip and send. It talks to the
 prominence-chan bot running on the same computer, in the same owner conversation as the Discord DM, so it needs
-prominence-chan (this repo) running there. The macOS
+[prominence-chan](https://github.com/prominence-chan/prominence-chan) running there. The macOS
 version is the native Swift app in `../macos`; this is its Windows/Linux sibling (Tauri 2: Rust + a small web UI,
 ~10 MB installed, uses the system webview).
 
@@ -83,7 +83,7 @@ screenshot, Full screenshot, Paste clipboard, Current app + window title; or typ
 ./build.sh windows    # dist/*-setup.exe               (cross-compiled with cargo-xwin + NSIS)
 ```
 
-The `.msi` needs WiX, which only runs on Windows: CI (`.github/workflows/desktop.yml` at the repo root) builds `.msi` +
+The `.msi` needs WiX, which only runs on Windows: CI (`.github/workflows/ci.yml` at the repo root) builds `.msi` +
 `.exe` on `windows-latest` and `.deb` + `.AppImage` on `ubuntu-22.04`. Natively:
 `npm i -g @tauri-apps/cli@2 && cd src-tauri && tauri build`.
 
@@ -92,7 +92,7 @@ The `.msi` needs WiX, which only runs on Windows: CI (`.github/workflows/desktop
 - UI without the app: open `ui/index.html?view=panel&os=windows&scheme=dark&demo=reply,thumb` in a browser (mock
   backend). Views: `orb`, `panel`, `selector`, `setup`; `os=windows|linux`, `scheme=dark|light`, `accent=%23hex`,
   `demo=reply,working,thumb,note,typed`, setup extras `bot=down`, `wayland=1`, `mode=remote`.
-- Without a bot: `python3 overlay_bridge.py mock --log sent.jsonl` (repo root) serves the real endpoint with a
+- Without a bot: `python3 overlay_bridge.py mock --log sent.jsonl` (in a prominence-chan checkout) serves the real endpoint with a
   stand-in backend that answers with what it received.
-- `desktop/tests/e2e.py` drives an installed overlay end to end (open, ask, region capture of a known pattern,
+- `tests/e2e.py` (repo root) drives an installed overlay end to end (open, ask, region capture of a known pattern,
   reply) against that stand-in and saves screenshots; CI runs it on Windows, Linux (Xvfb) and macOS.

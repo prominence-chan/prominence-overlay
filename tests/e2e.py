@@ -1,9 +1,10 @@
 """End-to-end test of an installed desktop overlay, the same on macOS, Windows and Linux (what CI runs):
 
-  python desktop/tests/e2e.py --out shots -- <command that starts the overlay>
+  python tests/e2e.py [--bot <prominence-chan checkout>] --out shots -- <command that starts the overlay>
 
-1. starts the stand-in bot (overlay_bridge.py mock: the real endpoint code, a canned backend) and writes its
-   endpoint file where the overlay looks;
+1. starts the stand-in bot (prominence-chan's `overlay_bridge.py mock`: the real endpoint code, a canned backend)
+   and writes its endpoint file where the overlay looks. --bot (or $PROMINENCE_CHAN_DIR) is a prominence-chan
+   checkout; default ./prominence-chan, then ../prominence-chan;
 2. shows a known pattern (red / green / blue / yellow quarters) in a plain window on the left of the screen;
 3. starts the overlay and finds its orb on screen (the mock's avatar is a magenta disc);
 4. clicks the orb, types a question, presses Enter, waits until the bridge has the text and the reply was picked
@@ -17,7 +18,7 @@ Needs: pip install pyautogui pillow mss (mss isn't used on macOS: screencapture 
 import json, os, shutil, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(os.path.dirname(HERE))
+ROOT = os.path.dirname(HERE)
 PATTERN = {"x": 60, "y": 90, "size": 320}  # screen points, top-left origin
 COLORS = ["#e53935", "#43a047", "#1e88e5", "#fdd835"]  # = overlay_bridge.COLORS red, green, blue, yellow
 
@@ -147,7 +148,7 @@ class Run:
     # --- the test ---
     def run(self):
         g = self.gui
-        mock = [sys.executable, os.path.join(ROOT, "overlay_bridge.py"), "mock", "--log", self.log,
+        mock = [sys.executable, os.path.join(self.bot, "overlay_bridge.py"), "mock", "--log", self.log,
                 "--save", os.path.join(self.out, "received"), "--delay", "2"]
         self.spawn(mock, "mock-bot")
         self.spawn([sys.executable, os.path.abspath(__file__), "pattern", str(PATTERN["x"]), str(PATTERN["y"]),
@@ -246,6 +247,15 @@ class Run:
         shutil.rmtree(self.tmp, ignore_errors=True)
 
 
+def find_bot(given=None):
+    """The prominence-chan checkout whose overlay_bridge.py serves the stand-in endpoint."""
+    for d in [given, os.environ.get("PROMINENCE_CHAN_DIR"), os.path.join(ROOT, "prominence-chan"),
+              os.path.join(os.path.dirname(ROOT), "prominence-chan")]:
+        if d and os.path.isfile(os.path.join(d, "overlay_bridge.py")):
+            return os.path.abspath(d)
+    return None
+
+
 def main(argv):
     if argv and argv[0] == "pattern":
         return pattern_window(*(int(v) for v in argv[1:4])) or 0
@@ -254,7 +264,12 @@ def main(argv):
         return 2
     out = argv[argv.index("--out") + 1]
     cmd = argv[argv.index("--") + 1:]
+    bot = find_bot(argv[argv.index("--bot") + 1] if "--bot" in argv[:argv.index("--")] else None)
+    if not bot:
+        print("no prominence-chan checkout with overlay_bridge.py found: pass --bot <dir>")
+        return 2
     r = Run(os.path.abspath(out), cmd)
+    r.bot = bot
     try:
         ok = r.run()
     except Exception as e:

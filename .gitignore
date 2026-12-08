@@ -1,0 +1,7 @@
+# a local prominence-chan checkout (tests/e2e.py, package/bundle.py --bot) and build/test output
+/prominence-chan/
+/dist/
+/e2e-*/
+__pycache__/
+*.pyc
+.DS_Store

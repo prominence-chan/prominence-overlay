@@ -1,24 +1,51 @@
-# The desktop overlay
+# prominence overlay
 
-prominence-chan as a small round avatar floating above every app, on the owner's computer. Click it (or
-Ctrl+Option+Space on macOS, Ctrl+Alt+Space elsewhere) for a chat box beside it that talks to the same owner
-conversation as the Discord DM: same session, same tools, replies show up in both places. `/region` (or the
-region chip) attaches a screenshot of a rectangle you drag; `/screen`, `/clip` and `/app` attach the whole screen,
-the clipboard image, or the front app and its window title.
+[prominence-chan](https://github.com/prominence-chan/prominence-chan) as a small round avatar floating above every
+app on your computer. Click it (or Ctrl+Option+Space on macOS, Ctrl+Alt+Space elsewhere) for a chat box beside it
+that talks to the same owner conversation as the Discord DM: same session, same tools, replies show up in both
+places. `/region` (or the region chip) attaches a screenshot of a rectangle you drag; `/screen`, `/clip` and `/app`
+attach the whole screen, the clipboard image, or the front app and its window title.
+
+![the chat box on macOS, Windows 11 and GNOME, light and dark](app/docs/screenshots/compare-reply.png)
+
+![region selection](app/docs/screenshots/compare-selector.png)
+
+> [!IMPORTANT]
+> **prominence-chan is a required dependency.** The overlay is only a window onto
+> [prominence-chan](https://github.com/prominence-chan/prominence-chan) running on the same computer (or, in remote
+> mode, on another one); it does nothing on its own. The default downloads below install both.
+
+## Download
+
+From the [latest release](https://github.com/prominence-chan/prominence-overlay/releases/latest):
+
+| | overlay + prominence-chan (start here) | overlay only (you already run prominence-chan) |
+| --- | --- | --- |
+| macOS 14+ (universal) | `prominence-overlay-with-bot-<version>-macos.zip` | `ProminenceOverlay-<version>-macos.zip` |
+| Windows 10/11 x64 | `prominence-overlay-with-bot-<version>-windows.zip` | `Prominence.Overlay_<version>_x64-setup.exe` or `.msi` |
+| Linux x86_64 | `prominence-overlay-with-bot-<version>-linux.tar.gz` | `Prominence.Overlay_<version>_amd64.deb` or `.AppImage` |
+
+- **overlay + prominence-chan**: unpack and run `install.sh` (macOS: or `install.command`; Windows: `install.cmd`).
+  It copies the bot (prominence-chan, fetched from its repo when the release was built) to `~/prominence-chan`
+  (`PROMINENCE_DIR` picks another folder; an existing copy is left alone) and installs the overlay. Then set the
+  bot up with its [SETUP.md](https://github.com/prominence-chan/prominence-chan/blob/main/SETUP.md) and start it;
+  the overlay connects by itself.
+- **overlay only**: the bot needs `overlay_bridge.py`; update it first (`python3 upstream.py`).
+
+macOS builds are ad-hoc signed and not notarized: the installer clears the download quarantine; by hand,
+`xattr -dr com.apple.quarantine ProminenceOverlay.app`. Region screenshots need Screen Recording; the app's setup
+panel walks through it.
 
 | | source | built as |
 | --- | --- | --- |
-| macOS 14+ | [`desktop/macos`](../desktop/macos) (Swift, AppKit) | `ProminenceOverlay.app`, universal |
-| Windows 10/11 | [`desktop/app`](../desktop/app) (Tauri 2) | `-setup.exe` (per-user) and `.msi` |
-| Linux x86_64 | [`desktop/app`](../desktop/app) (Tauri 2) | `.deb` and `.AppImage` |
+| macOS 14+ | [`macos`](macos) (Swift, AppKit) | `ProminenceOverlay.app`, universal |
+| Windows 10/11 | [`app`](app) (Tauri 2) | `-setup.exe` (per-user) and `.msi` |
+| Linux x86_64 | [`app`](app) (Tauri 2) | `.deb` and `.AppImage` |
 
-## prominence-chan is a dependency
+## How it connects
 
-The overlay is a window onto the bot; it does nothing on its own. It talks to the prominence-chan running **on the
-same computer**:
-
-- `bot.py` starts `overlay_bridge.py` at boot (config `"overlay"`, default `true`): an HTTP endpoint on
-  `127.0.0.1:47823` (or a free port if that's taken).
+- prominence-chan's `bot.py` starts `overlay_bridge.py` at boot (config `"overlay"`, default `true`): an HTTP
+  endpoint on `127.0.0.1:47823` (or a free port if that's taken).
 - It writes `{"port", "token"}` (mode 0600) to the per-user config dir, where the overlay looks:
   - macOS: `~/Library/Application Support/prominence/overlay_endpoint.json`
   - Linux: `$XDG_CONFIG_HOME/prominence/overlay_endpoint.json` (usually `~/.config/prominence/`)
@@ -37,40 +64,29 @@ The bot itself runs on macOS or Linux. On Windows, run it in WSL2: the bridge no
 endpoint file to the Windows `%APPDATA%`, and WSL2 forwards localhost, so the Windows overlay finds it. Or run the bot
 on another computer and use remote mode.
 
-## Install
-
-Every [release](https://github.com/prominence-chan/prominence-chan/releases) has, per OS:
-
-- **prominence-chan + overlay** (the default): `prominence-chan-<version>-macos.zip`, `-windows.zip`,
-  `-linux.tar.gz`. Unpack and run `install.sh` (macOS: or `install.command`; Windows: `install.cmd`). It copies the
-  bot to `~/prominence-chan` (`PROMINENCE_DIR` picks another folder; an existing copy is left alone) and installs the
-  overlay. Then set the bot up with [SETUP.md](../SETUP.md) and start it; the overlay connects by itself.
-- **overlay only**, for an existing prominence-chan: `ProminenceOverlay-<version>-macos.zip`, the Windows
-  `-setup.exe` / `.msi`, the Linux `.deb` / `.AppImage`. Update the bot first (`python3 upstream.py`) so it has
-  `overlay_bridge.py`.
-
-macOS builds are ad-hoc signed and not notarized: the installer clears the download quarantine; by hand,
-`xattr -dr com.apple.quarantine ProminenceOverlay.app`. Region screenshots need Screen Recording; the app's setup
-panel walks through it.
-
-## Remote mode (optional, off by default)
+### Remote mode (optional, off by default)
 
 An overlay on *another* computer, over Tailscale: set `"overlay_remote": true` in the bot's `config.json` and restart
 it. It then also listens on its Tailscale IPv4 only, accepts only nodes owned by the same Tailscale user, and wants a
 per-device token: run `python3 overlay_pair.py new` on the bot's computer and type `/pair prom://…` (the link it
-prints) in the Windows/Linux overlay's chat box. `overlay_pair.py list` / `revoke <id>` manage devices; see
+prints) in the Windows/Linux overlay's chat box. `overlay_pair.py list` / `revoke <id>` manage devices; see the bot's
 `overlay_remote.py` for the security model.
 
 ## Build and test
 
-- macOS: `desktop/macos/build.sh` (Xcode command line tools). Windows/Linux: `desktop/app` with the Tauri CLI, or
-  `desktop/app/build.sh` (Docker). Details in each folder's README.
-- `python3 overlay_bridge.py mock [--log sent.jsonl]` serves the real endpoint with a stand-in backend (no Discord,
-  no bot) that answers with what it got, including the colors in each quarter of any image.
-- `python3 -m unittest tests/test_overlay_bridge.py`: the endpoint (auth, round trip, images).
-- `desktop/tests/e2e.py` drives an installed overlay end to end with real mouse and keyboard input: opens the chat,
-  asks, captures a region over a known color pattern, checks the bridge got the text and the right image and that
-  the reply came back, and saves a screenshot after each step.
-- CI ([`.github/workflows/desktop.yml`](../.github/workflows/desktop.yml)) builds every artifact on macOS, Windows and
-  Ubuntu runners, installs each from its bundle, runs `e2e.py` against it and uploads the screenshots (`e2e-<os>`).
-  A `v<version>` tag matching `desktop/app/src-tauri/tauri.conf.json` also publishes the release.
+- macOS: `macos/build.sh` (Xcode command line tools). Windows/Linux: `app` with the Tauri CLI, or `app/build.sh`
+  (Docker). Details in each folder's README.
+- `python3 overlay_bridge.py mock [--log sent.jsonl]` in a prominence-chan checkout serves the real endpoint with a
+  stand-in backend (no Discord, no bot) that answers with what it got, including the colors in each quarter of any
+  image.
+- `tests/e2e.py --bot <prominence-chan checkout>` drives an installed overlay end to end with real mouse and keyboard
+  input: opens the chat, asks, captures a region over a known color pattern, checks the bridge got the text and the
+  right image and that the reply came back, and saves a screenshot after each step.
+- `package/bundle.py` packs the default download (the overlay + a prominence-chan checkout + an installer).
+- CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) fetches prominence-chan, builds every artifact on
+  macOS, Windows and Ubuntu runners, installs each from its bundle, runs `e2e.py` against it and uploads the
+  screenshots (`e2e-<os>`). A `v<version>` tag matching `app/src-tauri/tauri.conf.json` also publishes the release.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

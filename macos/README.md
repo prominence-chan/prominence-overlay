@@ -8,15 +8,15 @@ opens a small chat box that talks to the same owner conversation as the Discord 
   `/app` (front app + window title), `/clear`, `/stop` (stops the running agent). Add tools in `Sources/Tools.swift`.
 - right-click the icon: clear chat, Screen Recording settings, Relaunch, Quit.
 
-Backend: prominence-chan (this repo) on the same Mac; the overlay needs it. `overlay_bridge.py` (started by
+Backend: [prominence-chan](https://github.com/prominence-chan/prominence-chan) on the same Mac; the overlay needs it. `overlay_bridge.py` (started by
 `bot.py`) serves `127.0.0.1:47823` and writes `{"port", "token"}` (mode 0600) to
 `~/Library/Application Support/prominence/overlay_endpoint.json` (`PROMINENCE_OVERLAY_ENDPOINT` or `defaults write
 com.prominence.overlay endpointFile <path>` point elsewhere). `POST /send {text, images[base64]}` feeds it in as an
 owner DM (same session, steer/fork routing, `dm.py ask` answers), mirrors the question with its image into the DM
 (`-# <owner> via overlay`), and `GET /status?id&after` returns the bot's DM messages after it plus the working label.
-The avatar comes from `GET /avatar`. Without a bot: `python3 overlay_bridge.py mock` answers with what it got.
+The avatar comes from `GET /avatar`. Without a bot: `python3 overlay_bridge.py mock` (in a prominence-chan checkout) answers with what it got.
 
-Install from a release (`prominence-chan-<version>-macos.zip` brings the bot too, `ProminenceOverlay-<version>-macos.zip`
+Install from a release (`prominence-overlay-with-bot-<version>-macos.zip` brings the bot too, `ProminenceOverlay-<version>-macos.zip`
 is the app alone), or build it: `./install.sh` (= `./build.sh`; `--no-install` only builds; needs the Xcode command
 line tools). Builds a universal binary with swiftc, signs it with a stable local identity,
 installs `~/Applications/ProminenceOverlay.app` and loads the LaunchAgent `com.prominence.overlay` (RunAtLoad at

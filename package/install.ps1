@@ -1,4 +1,4 @@
-# Installs prominence-chan (the bot) and its desktop overlay from this bundle (Windows).
+# Installs the prominence overlay and prominence-chan (the bot it needs) from this bundle (Windows).
 #   install.cmd  /  powershell -ExecutionPolicy Bypass -File install.ps1 [-NoStart]
 # $env:PROMINENCE_DIR puts the bot somewhere other than %USERPROFILE%\prominence-chan; an existing copy is left alone.
 param([switch]$NoStart)
@@ -29,4 +29,4 @@ if (-not $NoStart) { Start-Process $exe }
 Write-Host ""
 Write-Host "next: the bot runs on macOS or Linux; on Windows that means WSL2. Copy $bot into WSL (or clone it there),"
 Write-Host "follow its SETUP.md and start it; it writes its endpoint file to Windows too, so the overlay connects."
-Write-Host "Or run the bot on another computer and pair the overlay with it (docs\DESKTOP.md, remote mode)."
+Write-Host "Or run the bot on another computer and pair the overlay with it (remote mode in the overlay's README)."
