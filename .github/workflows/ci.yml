@@ -65,7 +65,9 @@ jobs:
 
   macos:
     needs: prep
-    runs-on: macos-latest
+    # the repo variable MACOS_RUNNER (e.g. macos-15-intel) overrides the image when the arm64 pool has no capacity;
+    # the app is built universal either way
+    runs-on: ${{ vars.MACOS_RUNNER || 'macos-latest' }}
     env:
       V: ${{ needs.prep.outputs.version }}
     steps:
