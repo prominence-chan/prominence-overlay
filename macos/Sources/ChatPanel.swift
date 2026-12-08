@@ -769,7 +769,8 @@ final class ChatController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                     self?.tray.started(key, id: id)
                 }, onWorking: { [weak self] w in
                     guard let self, let w else { return }
-                    self.tray.update(key, line: w)
+                    // no live activity line: a task just shows queued or thinking
+                    self.tray.update(key, line: w == "queued" ? w : "")
                 }, onMessage: { [weak self] m in self?.receive(m) })
             } catch {
                 self.note("couldnt reach the bot: \(error.localizedDescription)")
