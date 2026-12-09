@@ -52,6 +52,26 @@ class FloatingPanel: NSPanel {
     override var canBecomeKey: Bool { allowKey }
     override var canBecomeMain: Bool { false }
 
+    /// The app has no main menu (it's an accessory app), so nothing maps ⌘C/⌘V/⌘X/⌘A/⌘Z to the edit actions; do it
+    /// here and send them down the responder chain (the input field's editor, or a selected bubble).
+    override func performKeyEquivalent(with e: NSEvent) -> Bool {
+        let mods = e.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if mods == .command || mods == [.command, .shift], let key = e.charactersIgnoringModifiers?.lowercased() {
+            let action: Selector?
+            switch (key, mods.contains(.shift)) {
+            case ("c", false): action = #selector(NSText.copy(_:))
+            case ("v", false): action = #selector(NSText.paste(_:))
+            case ("x", false): action = #selector(NSText.cut(_:))
+            case ("a", false): action = #selector(NSResponder.selectAll(_:))
+            case ("z", false): action = Selector(("undo:"))
+            case ("z", true): action = Selector(("redo:"))
+            default: action = nil
+            }
+            if let action, NSApp.sendAction(action, to: nil, from: self) { return true }
+        }
+        return super.performKeyEquivalent(with: e)
+    }
+
     /// The part of the window that takes the mouse (content-view coordinates); nil = all of it. Everywhere else (the
     /// transparent shadow padding) the panel ignores the mouse altogether, so clicks, scrolls and hovers there reach
     /// whatever is underneath. A nil `hitTest` alone isn't enough: the window server still delivers clicks on the
