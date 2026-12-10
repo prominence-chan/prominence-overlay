@@ -285,8 +285,28 @@ final class ChatController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         }
         return t
     }()
+    private struct ChatEntry {
+        let text: String
+        let localImages: [NSImage]
+        let remoteImages: [URL]
+        let files: [BotFile]
+        let fromUser: Bool
+        let isNote: Bool
+    }
+    private static let inactivityOpenThreshold: TimeInterval = 10 * 60
+    private static let inactivitySendThreshold: TimeInterval = 15 * 60
+    private static let restoreHintOpens = 5
+    private static let restorePlaceholder = "/restore to restore last conversation"
+
     private var inflight = 0
     private var seen = Set<String>()
+    private var entries: [ChatEntry] = []
+    private var savedEntries: [ChatEntry] = []
+    private var lastOpenedAt: Date?
+    private var lastMessageSentAt: Date?
+    private var restoreHintRemaining = 0
+    private var showRestoreHintThisOpen = false
+    private var inactivityTimer: Timer?
     private var suppressCollapse = false
     private var collapseTimer: Timer?
     private var clickMonitor: Any?
@@ -320,6 +340,11 @@ final class ChatController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         panel.delegate = self
         build()
         panel.hitShape = { [weak self] p in self?.glass.contains(p) ?? false }
+        let t = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+            self?.checkInactivityClear()
+        }
+        t.tolerance = 10
+        inactivityTimer = t
     }
 
     // MARK: layout
@@ -428,14 +453,26 @@ final class ChatController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         }
     }
 
-    private func placeholder(_ s: String) -> NSAttributedString {
-        NSAttributedString(string: s, attributes: [.font: NSFont.systemFont(ofSize: 14), .foregroundColor: Theme.placeholder])
+    private func placeholder(_ s: String, size: CGFloat = 14) -> NSAttributedString {
+        let p = NSMutableParagraphStyle()
+        p.lineBreakMode = .byTruncatingTail
+        return NSAttributedString(string: s, attributes: [
+            .font: NSFont.systemFont(ofSize: size),
+            .foregroundColor: Theme.placeholder,
+            .paragraphStyle: p,
+        ])
     }
 
     private func refreshInputState() {
         let hasContent = !field.stringValue.trimmingCharacters(in: .whitespaces).isEmpty || !attachments.isEmpty
         sendButton.enabled = hasContent
-        field.placeholderAttributedString = placeholder(attachments.isEmpty ? "Ask prominence-chan" : "Ask about this…")
+        if !attachments.isEmpty {
+            field.placeholderAttributedString = placeholder("Ask about this…")
+        } else if showRestoreHintThisOpen {
+            field.placeholderAttributedString = placeholder(Self.restorePlaceholder, size: 12.5)
+        } else {
+            field.placeholderAttributedString = placeholder("Ask prominence-chan")
+        }
     }
 
     /// Whether the owner is looking at the bottom of the chat (within a few points); updated as they scroll.
@@ -558,6 +595,17 @@ final class ChatController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         icon.setUnread(false)
         generation += 1
         let wasShown = isOpen
+        if !wasShown {
+            checkInactivityClear()
+            if !showRestoreHintThisOpen && restoreHintRemaining > 0 && !savedEntries.isEmpty && entries.isEmpty {
+                showRestoreHintThisOpen = true
+                restoreHintRemaining -= 1
+            } else if !entries.isEmpty {
+                showRestoreHintThisOpen = false
+            }
+            refreshInputState()
+        }
+        lastOpenedAt = Date()
         shown = true
         if !wasShown && !morph.isRunning { openness = 0 }
         reposition()
@@ -607,6 +655,8 @@ final class ChatController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         if let m = clickMonitor { NSEvent.removeMonitor(m); clickMonitor = nil }
         guard shown else { return }
         shown = false
+        lastOpenedAt = Date()
+        showRestoreHintThisOpen = false
         generation += 1
         let gen = generation
         guard panel.isVisible else { return }
@@ -654,9 +704,42 @@ final class ChatController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         }
     }
 
-    func clear() {
+    func clear(saveForRestore: Bool = true) {
+        if saveForRestore && !entries.isEmpty { savedEntries = entries }
+        entries.removeAll()
         for v in bubbles.arrangedSubviews where v !== workingRow { v.removeFromSuperview() }
         if isOpen { reposition() }
+    }
+
+    private func checkInactivityClear(now: Date = Date()) {
+        guard !isOpen, inflight == 0, !entries.isEmpty,
+              let lastOpen = lastOpenedAt, let lastSent = lastMessageSentAt,
+              now.timeIntervalSince(lastOpen) > Self.inactivityOpenThreshold,
+              now.timeIntervalSince(lastSent) > Self.inactivitySendThreshold else { return }
+        clear(saveForRestore: true)
+        restoreHintRemaining = Self.restoreHintOpens
+        showRestoreHintThisOpen = false
+        refreshInputState()
+    }
+
+    private func restoreLastConversation() {
+        guard !savedEntries.isEmpty else {
+            note("no previous conversation to restore")
+            return
+        }
+        let toRestore = savedEntries
+        savedEntries = []
+        restoreHintRemaining = 0
+        showRestoreHintThisOpen = false
+        if !entries.isEmpty { clear(saveForRestore: false) }
+        pinnedToBottom = true
+        for e in toRestore {
+            addBubble(text: e.text, localImages: e.localImages, remoteImages: e.remoteImages,
+                      files: e.files, fromUser: e.fromUser, isNote: e.isNote)
+        }
+        lastMessageSentAt = Date()
+        refreshInputState()
+        if isOpen { reposition(scroll: true, force: true) }
     }
 
     // MARK: input
@@ -757,8 +840,9 @@ final class ChatController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private func submit() {
         var text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.hasPrefix("/") {
-            let word = String(text.split(separator: " ").first ?? "")
+            let word = String(text.split(separator: " ").first ?? "").lowercased()
             if word == "/clear" { field.stringValue = ""; refreshInputState(); clear(); return }
+            if word == "/restore" { field.stringValue = ""; refreshInputState(); restoreLastConversation(); return }
             if let t = ToolBox.named(word) {
                 field.stringValue = String(text.dropFirst(word.count)).trimmingCharacters(in: .whitespaces)
                 refreshInputState()
@@ -769,10 +853,13 @@ final class ChatController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         if text.isEmpty && attachments.isEmpty { return }
         let imgs = attachments
         attachments = []
+        showRestoreHintThisOpen = false
+        restoreHintRemaining = 0
         refreshAttachments()
         field.stringValue = ""
         refreshInputState()
         pinnedToBottom = true  // sending a message always shows the bottom
+        lastMessageSentAt = Date()
         addBubble(text: text, localImages: imgs.map(\.image), fromUser: true)
         if text.isEmpty { text = "" }
         send(text: text, pngs: imgs.map(\.png))
@@ -780,6 +867,7 @@ final class ChatController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
     /// Also used by the self-test: send exactly like the box does.
     func send(text: String, pngs: [Data], finished: (() -> Void)? = nil) {
+        lastMessageSentAt = Date()
         inflight += 1
         let key = tray.add(title: text.isEmpty ? "screenshot" : text)
         Task { @MainActor in
@@ -874,6 +962,9 @@ final class ChatController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
     func addBubble(text: String, localImages: [NSImage] = [], remoteImages: [URL] = [], files: [BotFile] = [],
                    fromUser: Bool, isNote: Bool = false) {
+        entries.append(ChatEntry(text: text, localImages: localImages, remoteImages: remoteImages,
+                                 files: files, fromUser: fromUser, isNote: isNote))
+        if entries.count > 80 { entries.removeFirst(entries.count - 80) }
         var shown = text
         for f in files { shown += (shown.isEmpty ? "" : "\n") + "[\(f.name)](\(f.url))" }
         var rows: [NSView] = []
