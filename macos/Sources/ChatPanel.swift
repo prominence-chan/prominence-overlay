@@ -222,17 +222,30 @@ private final class ResizeGrip: NSView {
     var onEnd: (() -> Void)?
     var leftSide = true { didSet { needsDisplay = true } }
     private var last: NSPoint?
+    private var hovered = false
+    private var dragging = false
+    private var area: NSTrackingArea?
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
-    override func mouseDown(with e: NSEvent) { last = NSEvent.mouseLocation }
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let a = area { removeTrackingArea(a) }
+        let a = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+        addTrackingArea(a)
+        area = a
+    }
+    override func mouseEntered(with e: NSEvent) { hovered = true; needsDisplay = true }
+    override func mouseExited(with e: NSEvent) { hovered = false; needsDisplay = true }
+    override func mouseDown(with e: NSEvent) { dragging = true; last = NSEvent.mouseLocation; needsDisplay = true }
     override func mouseDragged(with e: NSEvent) {
         let p = NSEvent.mouseLocation
         if let l = last { onDrag?(p.x - l.x, p.y - l.y) }
         last = p
     }
-    override func mouseUp(with e: NSEvent) { last = nil; onEnd?() }
+    override func mouseUp(with e: NSEvent) { dragging = false; last = nil; needsDisplay = true; onEnd?() }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .crosshair) }
     override func draw(_ dirtyRect: NSRect) {
+        guard hovered || dragging else { return }
         // two short diagonal strokes in the corner, like a window's resize grip
         let path = NSBezierPath()
         let w = bounds.width
@@ -309,6 +322,8 @@ final class ChatController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private var inactivityTimer: Timer?
     private var suppressCollapse = false
     private var collapseTimer: Timer?
+    private var unfocusTimer: Timer?
+    private var noteViews: [NSView] = []
     private var clickMonitor: Any?
     private var generation = 0
     private var shown = false
@@ -482,6 +497,21 @@ final class ChatController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         pinnedToBottom = doc.frame.height - clip.maxY < 30
     }
 
+    private func resetSize() {
+        chatWidth = Config.chatWidth
+        stackWidth.constant = chatWidth
+        tray.maxW = bubbleMax
+        userScroll = nil
+        reflowBubbles()
+    }
+
+    private func clearNotes() {
+        guard !noteViews.isEmpty || entries.contains(where: { $0.isNote }) else { return }
+        for v in noteViews { v.removeFromSuperview() }
+        noteViews.removeAll()
+        entries.removeAll { $0.isNote }
+    }
+
     private func resize(dx: CGFloat, dy: CGFloat) {
         let leftSide = icon.orbFrame.midX > glassFrame.midX   // panel sits left of the orb: its left edge is the free one
         let vf = (NSScreen.screens.first { $0.frame.intersects(icon.panel.frame) } ?? NSScreen.main!).visibleFrame
@@ -586,16 +616,19 @@ final class ChatController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     // MARK: open / collapse
 
     func toggle() {
-        if isOpen && panel.isKeyWindow { collapse(force: true) } else { open(key: true) }
+        if isOpen { collapse(force: true) } else { open(key: true) }
     }
 
     func open(key: Bool) {
         IntroCallout.shared.dismiss()   // the first-run "i live here" bubble, if it's still up
         collapseTimer?.invalidate()
+        unfocusTimer?.invalidate(); unfocusTimer = nil
         icon.setUnread(false)
         generation += 1
         let wasShown = isOpen
         if !wasShown {
+            clearNotes()
+            if Config.resizeReset == .onOpen { resetSize() }
             checkInactivityClear()
             if !showRestoreHintThisOpen && restoreHintRemaining > 0 && !savedEntries.isEmpty && entries.isEmpty {
                 showRestoreHintThisOpen = true
@@ -624,10 +657,12 @@ final class ChatController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             panel.makeKey()
             panel.makeFirstResponder(field)
             if let editor = field.currentEditor() { editor.selectedRange = NSRange(location: field.stringValue.count, length: 0) }
+        } else if Config.autoHideSeconds > 0 {
+            scheduleUnfocusCollapse(after: Config.autoHideSeconds)
         }
         if clickMonitor == nil {
             clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-                self?.collapse()
+                self?.handleOutsideFocusLoss()
             }
         }
         checkOnScreen(generation)
@@ -652,11 +687,13 @@ final class ChatController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     func collapse(force: Bool = false) {
         if suppressCollapse && !force { return }
         collapseTimer?.invalidate()
+        unfocusTimer?.invalidate(); unfocusTimer = nil
         if let m = clickMonitor { NSEvent.removeMonitor(m); clickMonitor = nil }
         guard shown else { return }
         shown = false
         lastOpenedAt = Date()
         showRestoreHintThisOpen = false
+        clearNotes()
         generation += 1
         let gen = generation
         guard panel.isVisible else { return }
@@ -681,13 +718,36 @@ final class ChatController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
+        unfocusTimer?.invalidate(); unfocusTimer = nil
         // clicking into the panel can raise it; keep the orb on top so it stays clickable and the morph tucks under it
         icon.panel.orderFrontRegardless()
     }
 
     func windowDidResignKey(_ notification: Notification) {
-        // a click on another app or window; the tools menu and the region selector set suppressCollapse
-        DispatchQueue.main.async { if !self.panel.isKeyWindow { self.collapse() } }
+        handleOutsideFocusLoss()
+    }
+
+    private func handleOutsideFocusLoss() {
+        let secs = Config.autoHideSeconds
+        if secs < 0 { return }   // never auto-hide
+        if secs == 0 {
+            DispatchQueue.main.async { if !self.panel.isKeyWindow { self.collapse() } }
+        } else {
+            scheduleUnfocusCollapse(after: secs)
+        }
+    }
+
+    private func scheduleUnfocusCollapse(after delay: TimeInterval) {
+        unfocusTimer?.invalidate()
+        unfocusTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
+            guard let self, self.isOpen, !self.panel.isKeyWindow else { return }
+            let mouseInside = NSMouseInRect(NSEvent.mouseLocation, self.glassFrame, false)
+            if !mouseInside && !self.suppressCollapse {
+                self.collapse()
+            } else {
+                self.scheduleUnfocusCollapse(after: 5)
+            }
+        }
     }
 
     private func scheduleCollapse(after delay: TimeInterval) {
@@ -705,9 +765,11 @@ final class ChatController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     }
 
     func clear(saveForRestore: Bool = true) {
-        if saveForRestore && !entries.isEmpty { savedEntries = entries }
+        if saveForRestore && !entries.isEmpty { savedEntries = entries.filter { !$0.isNote } }
         entries.removeAll()
+        noteViews.removeAll()
         for v in bubbles.arrangedSubviews where v !== workingRow { v.removeFromSuperview() }
+        if Config.resizeReset == .onNewConvo { resetSize() }
         if isOpen { reposition() }
     }
 
@@ -988,7 +1050,9 @@ final class ChatController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             }
         }
         if !shown.isEmpty {
-            rows.append(isNote ? noteRow(shown) : textRow(shown, fromUser: fromUser))
+            let row = isNote ? noteRow(shown) : textRow(shown, fromUser: fromUser)
+            if isNote { noteViews.append(row) }
+            rows.append(row)
         }
         for row in rows {
             if let wr = workingRow { bubbles.insertArrangedSubview(row, at: bubbles.arrangedSubviews.firstIndex(of: wr) ?? 0) }
@@ -1028,14 +1092,26 @@ final class ChatController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     }
 
     private func noteRow(_ s: String) -> NSView {
-        let icon = NSImageView(image: Theme.symbol("exclamationmark.circle", size: 11, weight: .medium)!)
+        let icon = NSImageView(image: Theme.symbol("exclamationmark.circle", size: 12, weight: .medium)!)
         icon.contentTintColor = Theme.secondary
-        icon.setContentHuggingPriority(.required, for: .horizontal)
+        icon.imageScaling = .scaleProportionallyDown
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        let iconBox = NSView()
+        iconBox.translatesAutoresizingMaskIntoConstraints = false
+        iconBox.addSubview(icon)
+        NSLayoutConstraint.activate([
+            iconBox.widthAnchor.constraint(equalToConstant: 13),
+            iconBox.heightAnchor.constraint(equalToConstant: 16),
+            icon.centerXAnchor.constraint(equalTo: iconBox.centerXAnchor),
+            icon.centerYAnchor.constraint(equalTo: iconBox.centerYAnchor, constant: -0.5),
+            icon.widthAnchor.constraint(equalToConstant: 12),
+            icon.heightAnchor.constraint(equalToConstant: 12),
+        ])
         let l = label(Markdown.render(s, color: Theme.secondary, size: 12, onAccent: false), maxW: chatWidth - 48)
-        let row = NSStackView(views: [icon, l])
+        let row = NSStackView(views: [iconBox, l])
         row.orientation = .horizontal
         row.alignment = .top
-        row.spacing = 5
+        row.spacing = 6
         row.edgeInsets = NSEdgeInsets(top: 2, left: 4, bottom: 2, right: 4)
         return align(row, right: false)
     }

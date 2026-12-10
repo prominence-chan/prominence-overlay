@@ -80,10 +80,17 @@ final class SetupController: NSObject {
     private var screenRow: SetupRow!
     private var loginRow: SetupRow!
     private var discordRow: SetupRow!
+    private var autoHideRow: SetupRow!
+    private var resizeRow: SetupRow!
     private let screenButton = PillButton(title: "Grant", prominent: true)
     private let relaunchButton = PillButton(title: "Relaunch", prominent: false)
     private let loginSwitch = NSSwitch()
     private let discordSwitch = NSSwitch()
+    private let autoHidePopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let resizePopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private static let autoHideChoices: [(String, Double)] = [
+        ("Instant", 0), ("30 sec", 30), ("1 min", 60), ("5 min", 300), ("Never", -1),
+    ]
     private let holder = NSView()
     private weak var glass: GlassView?
     private var avatar: CALayer?
@@ -149,7 +156,25 @@ final class SetupController: NSObject {
         loginRow.set(done: loginOn)
         discordSwitch.state = Config.discord ? .on : .off
         discordRow.set(done: Config.discord, detail: Config.discord ? "chats also show in your dm" : "chats stay here")
+        if let idx = Self.autoHideChoices.firstIndex(where: { $0.1 == Config.autoHideSeconds }) {
+            autoHidePopup.selectItem(at: idx)
+        }
+        autoHideRow.set(done: true)
+        if let idx = Config.ResizeReset.allCases.firstIndex(of: Config.resizeReset) {
+            resizePopup.selectItem(at: idx)
+        }
+        resizeRow.set(done: true)
         fit()
+    }
+
+    @objc private func pickAutoHide() {
+        let idx = autoHidePopup.indexOfSelectedItem
+        if idx >= 0 && idx < Self.autoHideChoices.count { Config.autoHideSeconds = Self.autoHideChoices[idx].1 }
+    }
+
+    @objc private func pickResizeReset() {
+        let idx = resizePopup.indexOfSelectedItem
+        if idx >= 0 && idx < Config.ResizeReset.allCases.count { Config.resizeReset = Config.ResizeReset.allCases[idx] }
     }
 
     @objc private func toggleDiscord() {
@@ -239,6 +264,22 @@ final class SetupController: NSObject {
         discordSwitch.action = #selector(toggleDiscord)
         discordRow = SetupRow(symbol: "bubble.left.and.bubble.right", title: "Discord", controls: [discordSwitch])
 
+        autoHidePopup.controlSize = .small
+        autoHidePopup.font = .systemFont(ofSize: 11.5)
+        for (title, _) in Self.autoHideChoices { autoHidePopup.addItem(withTitle: title) }
+        autoHidePopup.target = self
+        autoHidePopup.action = #selector(pickAutoHide)
+        autoHideRow = SetupRow(symbol: "clock", title: "Auto-hide", detail: "hide chat when unfocused",
+                               controls: [autoHidePopup])
+
+        resizePopup.controlSize = .small
+        resizePopup.font = .systemFont(ofSize: 11.5)
+        for c in Config.ResizeReset.allCases { resizePopup.addItem(withTitle: c.label) }
+        resizePopup.target = self
+        resizePopup.action = #selector(pickResizeReset)
+        resizeRow = SetupRow(symbol: "arrow.up.left.and.arrow.down.right", title: "Window size",
+                             detail: "after resizing the chat", controls: [resizePopup])
+
         let keysRow = SetupRow(symbol: "command", title: "Shortcuts", detail: "⌃⌥Space ask · ⌃⌥R region")
         keysRow.set(done: true)
 
@@ -253,14 +294,14 @@ final class SetupController: NSObject {
             done.bottomAnchor.constraint(equalTo: footer.bottomAnchor),
         ])
 
-        let seps = (0..<5).map { _ in SetupSeparator() }
-        for v in [header, seps[0], screenRow!, seps[1], loginRow!, seps[2], discordRow!, seps[3], keysRow, seps[4],
-                  footer] as [NSView] {
+        let seps = (0..<7).map { _ in SetupSeparator() }
+        for v in [header, seps[0], screenRow!, seps[1], loginRow!, seps[2], discordRow!, seps[3],
+                  autoHideRow!, seps[4], resizeRow!, seps[5], keysRow, seps[6], footer] as [NSView] {
             rows.addArrangedSubview(v)
             v.widthAnchor.constraint(equalTo: rows.widthAnchor).isActive = true
         }
         rows.setCustomSpacing(14, after: header)
-        rows.setCustomSpacing(14, after: seps[4])
+        rows.setCustomSpacing(14, after: seps[6])
 
         // the content sizes itself (width fixed, height from the rows); the glass and the window follow it
         rows.translatesAutoresizingMaskIntoConstraints = false

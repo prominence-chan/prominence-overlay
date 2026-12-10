@@ -25,6 +25,29 @@ enum Config {
         get { UserDefaults.standard.bool(forKey: "discord") }
         set { UserDefaults.standard.set(newValue, forKey: "discord") }
     }
+    /// When the panel's resized dimensions reset back to default.
+    enum ResizeReset: String, CaseIterable {
+        case onOpen
+        case onNewConvo
+        case remember
+        var label: String {
+            switch self {
+            case .onOpen: return "Reset on open"
+            case .onNewConvo: return "Reset on new chat"
+            case .remember: return "Remember size"
+            }
+        }
+    }
+    static var resizeReset: ResizeReset {
+        get { ResizeReset(rawValue: UserDefaults.standard.string(forKey: "resizeReset") ?? "") ?? .onOpen }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: "resizeReset") }
+    }
+    /// Seconds to wait after losing focus before auto-hiding the chat panel:
+    /// 0 = instant on click elsewhere, > 0 = delay in seconds (default 60), < 0 = never auto-hide.
+    static var autoHideSeconds: Double {
+        get { UserDefaults.standard.object(forKey: "autoHideSeconds") as? Double ?? 60 }
+        set { UserDefaults.standard.set(newValue, forKey: "autoHideSeconds") }
+    }
     static let iconSize: CGFloat = 48  // = Theme.orb
     static let chatWidth: CGFloat = 340
 }
