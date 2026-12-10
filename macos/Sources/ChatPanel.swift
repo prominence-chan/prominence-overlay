@@ -235,7 +235,7 @@ private final class ResizeGrip: NSView {
     override func draw(_ dirtyRect: NSRect) {
         // two short diagonal strokes in the corner, like a window's resize grip
         let path = NSBezierPath()
-        let w = bounds.width, h = bounds.height
+        let w = bounds.width
         let e: CGFloat = 9  // clear of the capsule's rounded end
         for k in [CGFloat(5), 9] {
             if leftSide {
@@ -275,6 +275,7 @@ final class ChatController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private var scrollHeight: NSLayoutConstraint!
     private var attachments: [Attachment] = []
     private var workingRow: NSView?
+    private var trayWidth: NSLayoutConstraint?
     private lazy var tray: TaskTray = {
         let t = TaskTray(maxW: bubbleMax)
         t.onChange = { [weak self] in self?.trayChanged() }
@@ -312,7 +313,7 @@ final class ChatController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     init(client: BotClient, icon: IconController) {
         self.client = client
         self.icon = icon
-        panel = FloatingPanel(rect: NSRect(x: 0, y: 0, width: 340, height: Theme.orb))
+        panel = FloatingPanel(rect: NSRect(x: 0, y: 0, width: Config.chatWidth, height: Theme.orb))
         panel.allowKey = true
         panel.hasShadow = false  // the glass draws the shared shadow itself
         super.init()
@@ -449,6 +450,7 @@ final class ChatController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         let vf = (NSScreen.screens.first { $0.frame.intersects(icon.panel.frame) } ?? NSScreen.main!).visibleFrame
         chatWidth = min(max(chatWidth + (leftSide ? -dx : dx), 280), min(900, vf.width - Theme.orb - 40))
         stackWidth.constant = chatWidth
+        tray.maxW = bubbleMax
         let current = scrollHost.isHidden ? 0 : scrollHeight.constant
         userScroll = min(max(current - dy, 80), vf.height - Theme.orb - 60)  // the grip is at the bottom: down = taller
         reflowBubbles()
@@ -834,7 +836,7 @@ final class ChatController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     }
 
     /// The task tray lives at the bottom of the bubbles while anything runs (one bubble per task, or the
-    /// "N workflows running" header once there are several).
+    /// "N tasks running" header once there are several).
     private func trayChanged() {
         icon.setWorking(!tray.isEmpty)
         if tray.isEmpty {
@@ -843,14 +845,22 @@ final class ChatController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         } else if workingRow == nil {
             workingRow = tray
             bubbles.addArrangedSubview(tray)
-            tray.widthAnchor.constraint(equalTo: bubbles.widthAnchor).isActive = true
+            pinTrayWidth()
             fadeIn(tray)
         } else if bubbles.arrangedSubviews.last !== tray {  // keep it at the bottom
             bubbles.removeArrangedSubview(tray)
             bubbles.addArrangedSubview(tray)
-            tray.widthAnchor.constraint(equalTo: bubbles.widthAnchor).isActive = true
+            pinTrayWidth()
         }
         if isOpen { reposition() }
+    }
+
+    /// One width constraint for the tray, replaced (not added to) each time it's put back in the bubbles: moving it
+    /// to the bottom keeps it in the view tree, so the old constraint would otherwise stay and they'd pile up.
+    private func pinTrayWidth() {
+        trayWidth?.isActive = false
+        trayWidth = tray.widthAnchor.constraint(equalTo: bubbles.widthAnchor)
+        trayWidth?.isActive = true
     }
 
     private func fadeIn(_ v: NSView) {

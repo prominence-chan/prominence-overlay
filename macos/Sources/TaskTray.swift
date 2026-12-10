@@ -56,7 +56,11 @@ private final class TaskRow: NSStackView {
     let label = NSTextField(labelWithString: "")
     let stop = ChipButton(symbol: "stop.fill", size: 8.5, tip: "Stop this one")
     private let bubble = TrayBubble()
+    private var labelMax: NSLayoutConstraint!
+    /// The widest the row may be (the panel's bubble width); follows a panel resize.
+    var maxW: CGFloat { didSet { labelMax.constant = maxW - 62 } }
     init(maxW: CGFloat) {
+        self.maxW = maxW
         super.init(frame: .zero)
         let pulse = PulseDot()
         label.font = .systemFont(ofSize: 12)
@@ -65,7 +69,8 @@ private final class TaskRow: NSStackView {
         label.maximumNumberOfLines = 1
         label.cell?.usesSingleLineMode = true
         label.setContentCompressionResistancePriority(.init(10), for: .horizontal)
-        label.widthAnchor.constraint(lessThanOrEqualToConstant: maxW - 62).isActive = true
+        labelMax = label.widthAnchor.constraint(lessThanOrEqualToConstant: maxW - 62)
+        labelMax.isActive = true
         let inner = NSStackView(views: [pulse, label, stop])
         inner.orientation = .horizontal
         inner.alignment = .centerY
@@ -100,7 +105,7 @@ private final class TaskRow: NSStackView {
 }
 
 /// The running tasks under the chat: one bubble with a live line per task, and once there's more than one, a
-/// "N workflows running" header that expands into the list (one line each, with its own stop) and folds back.
+/// "N tasks running" header that expands into the list (one line each, with its own stop) and folds back.
 final class TaskTray: NSStackView {
     struct Item {
         let key: Int
@@ -119,7 +124,8 @@ final class TaskTray: NSStackView {
     private let headerBubble = TrayBubble()
     private let headerLabel = NSTextField(labelWithString: "")
     private let chevron = NSImageView()
-    private let maxW: CGFloat
+    /// The panel's bubble width: the rows truncate their line to it. Set again when the panel is resized.
+    var maxW: CGFloat { didSet { if maxW != oldValue { rows.values.forEach { $0.maxW = maxW } } } }
     private var shape = ""
 
     init(maxW: CGFloat) {
@@ -208,7 +214,7 @@ final class TaskTray: NSStackView {
     private func refresh() {
         let many = items.count > 1
         let n = items.count
-        headerLabel.stringValue = "\(n) workflow\(n == 1 ? "" : "s") running"
+        headerLabel.stringValue = "\(n) task\(n == 1 ? "" : "s") running"
         chevron.image = Theme.symbol(expanded ? "chevron.down" : "chevron.right", size: 9, weight: .semibold)
         headerBubble.toolTip = expanded ? "Hide the details" : "Show each one"
         for it in items { row(for: it).show(title: many ? it.title : nil, line: it.line) }
