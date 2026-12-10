@@ -347,6 +347,7 @@ fn hide_panel(app: &AppHandle) {
     if let Some(p) = win(app, "panel") {
         if p.is_visible().unwrap_or(false) {
             *app.state::<Arc<State>>().panel_hidden_at.lock().unwrap() = Some(Instant::now());
+            let _ = p.emit("panel-close", ());
             let _ = p.hide();
         }
     }

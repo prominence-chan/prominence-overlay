@@ -206,8 +206,19 @@
     const scroll = q(".scroll"), bubbles = q(".bubbles"), field = q(".field"), strip = q(".attach");
     const sendBtn = q(".send");
     card.querySelectorAll("[data-tip]").forEach(b => { b.title = b.dataset.tip; });
+    const INACTIVITY_OPEN_MS = 10 * 60 * 1000;
+    const INACTIVITY_SEND_MS = 15 * 60 * 1000;
+    const RESTORE_HINT_OPENS = 5;
+    const RESTORE_PLACEHOLDER = "/restore to restore last conversation";
     let attachments = [];   // {png (base64), label, url}
     let workingRow = null;
+    let entries = [];
+    let savedEntries = [];
+    let panelOpen = false;
+    let lastOpenedAt = null;
+    let lastMessageSentAt = null;
+    let restoreHintRemaining = 0;
+    let showRestoreHintThisOpen = false;
     const seen = new Set();
 
     const report = () => {
@@ -232,7 +243,7 @@
         sendBtn.classList.remove("pop"); void sendBtn.offsetWidth; sendBtn.classList.add("pop");
       }
       card.classList.toggle("can-send", has);
-      field.placeholder = attachments.length ? "Ask about this…" : "Ask prominence-chan";
+      field.placeholder = attachments.length ? "Ask about this…" : (showRestoreHintThisOpen ? RESTORE_PLACEHOLDER : "Ask prominence-chan");
     }
 
     function addRow(el) {
@@ -257,6 +268,8 @@
 
     // text + local images (data urls, user) + remote images and files (bot)
     function addBubble({ text = "", local = [], remote = [], files = [], fromUser = false, isNote = false }) {
+      entries.push({ text, local, remote, files, fromUser, isNote });
+      if (entries.length > MAX_ROWS) entries.splice(0, entries.length - MAX_ROWS);
       let shown = text;
       for (const f of files) shown += (shown ? "\n" : "") + `[${f.name}](${f.url})`;
       const rows = [];
@@ -354,15 +367,19 @@
         const word = text.split(/\s+/)[0].toLowerCase();
         const rest = text.slice(word.length).trim();
         if (word === "/clear") { field.value = ""; refreshInput(); clear(); return; }
+        if (word === "/restore") { field.value = ""; refreshInput(); restoreLastConversation(); return; }
         if (TOOLS[word]) { field.value = rest; refreshInput(); runTool(TOOLS[word]); return; }
         if (word === "/pair") { field.value = ""; refreshInput(); return pair(rest); }
       }
       if (!text && !attachments.length) return;
       const imgs = attachments;
       attachments = [];
+      showRestoreHintThisOpen = false;
+      restoreHintRemaining = 0;
       refreshAttachments();
       field.value = "";
       refreshInput();
+      lastMessageSentAt = Date.now();
       addBubble({ text, local: imgs, fromUser: true });
       try {
         await api.invoke("send", { text, images: imgs.map(i => i.png) });
@@ -381,8 +398,35 @@
       } catch (e) { note(e); }
     }
 
-    function clear() {
+    function clear(saveForRestore = true) {
+      if (saveForRestore && entries.length) savedEntries = entries.slice();
+      entries = [];
       [...bubbles.children].forEach(c => { if (c !== workingRow) c.remove(); });
+      layout();
+    }
+
+    function checkInactivityClear(now = Date.now()) {
+      if (panelOpen || workingRow || !entries.length || lastOpenedAt === null || lastMessageSentAt === null) return;
+      if (now - lastOpenedAt <= INACTIVITY_OPEN_MS || now - lastMessageSentAt <= INACTIVITY_SEND_MS) return;
+      clear(true);
+      restoreHintRemaining = RESTORE_HINT_OPENS;
+      showRestoreHintThisOpen = false;
+      refreshInput();
+    }
+
+    function restoreLastConversation() {
+      if (!savedEntries.length) {
+        note("no previous conversation to restore");
+        return;
+      }
+      const toRestore = savedEntries;
+      savedEntries = [];
+      restoreHintRemaining = 0;
+      showRestoreHintThisOpen = false;
+      if (entries.length) clear(false);
+      for (const e of toRestore) addBubble(e);
+      lastMessageSentAt = Date.now();
+      refreshInput();
       layout();
     }
 
@@ -419,12 +463,31 @@
     });
 
     api.listen("panel-open", () => {
+      if (!panelOpen) {
+        checkInactivityClear();
+        if (!showRestoreHintThisOpen && restoreHintRemaining > 0 && savedEntries.length && !entries.length) {
+          showRestoreHintThisOpen = true;
+          restoreHintRemaining -= 1;
+        } else if (entries.length) {
+          showRestoreHintThisOpen = false;
+        }
+      }
+      panelOpen = true;
+      lastOpenedAt = Date.now();
       applyTheme();
       card.classList.remove("opening"); void card.offsetWidth; card.classList.add("opening");
       refreshInput();
       layout();
       setTimeout(() => field.focus(), 30);
     });
+    api.listen("panel-close", () => {
+      if (panelOpen) {
+        panelOpen = false;
+        lastOpenedAt = Date.now();
+        showRestoreHintThisOpen = false;
+      }
+    });
+    setInterval(checkInactivityClear, 30000);
     api.listen("panel-side", side => { card.dataset.side = side; });
     api.listen("bot-working", p => setWorking(p.label));
     api.listen("bot-message", receive);
@@ -432,7 +495,7 @@
     api.listen("tool-error", e => note(e));
     api.listen("tool", id => runTool(id));
     api.listen("attach", a => attach(a.png, a.label, a.w, a.h));
-    api.listen("clear", clear);
+    api.listen("clear", () => clear());
     refreshInput();
     layout();
     setTimeout(() => field.focus(), 50);
